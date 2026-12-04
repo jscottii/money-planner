@@ -153,7 +153,7 @@ tr.tot td{font-weight:800;border-top:2px solid var(--ink)}
 <section id="tab-review" data-panel="review" hidden>
   <div class="band"><div class="wrap">
     <h1>What actually happened</h1>
-    <p class="note">Add your accounts, import a year of statements and pay slips, and see where the money went. Rows sync with your household like the rest of the plan.</p>
+    <p class="note">Built from what you bring in on the Import tab. Pick a year to see where the money went.</p>
     <div id="historyBody"></div>
   </div></div>
 </section>
@@ -161,24 +161,8 @@ tr.tot td{font-weight:800;border-top:2px solid var(--ink)}
 <section id="tab-import" data-panel="import" hidden>
   <div class="band"><div class="wrap">
     <h1>Bring in your real numbers</h1>
-    <p>Statements replace the sample monthly costs with your actual averages. Pay slips correct salary, deductions and tax withholding. Everything is read in your browser for free and only the totals are kept; files aren't uploaded or stored. An optional API key in Settings handles layouts the free reader misses.</p>
-    <div class="cols">
-      <div class="card">
-        <h2>Bank or card statements</h2>
-        <p class="note">CSV works best: export from your bank or from Rocket Money (Transactions, then Export). PDF statements are read in your browser.</p>
-        <div class="drop" id="bankDrop"><p><b>Drop CSV or PDF files here</b></p><input type="file" id="bankFile" accept=".csv,.pdf,text/csv,application/pdf" multiple></div>
-        <div class="status" id="bankStatus" role="status"></div>
-        <div id="bankResult"></div>
-      </div>
-      <div class="card">
-        <h2>Pay slips</h2>
-        <p class="note">PDFs or photos of recent pay stubs, as many as you like, for either of you. Each one is read in your browser (photos take a few seconds); you check the numbers before they're used. Several slips per person give a steadier average.</p>
-        <label class="f">Whose pay slips (change any one below)<select id="psPerson"></select></label>
-        <div class="drop" id="psDrop" style="margin-top:10px"><p><b>Drop one or more pay slips here</b></p><input type="file" id="psFile" multiple accept=".pdf,image/png,image/jpeg,image/webp,application/pdf"></div>
-        <div class="status" id="psStatus" role="status"></div>
-        <form id="psForm"></form>
-      </div>
-    </div>
+    <p>Import once here. Look back analyzes everything you import, and your plan can pull its salary, withholding and budgets from it. Files are read in your browser for free; only the transactions and pay slip numbers are kept, and you can edit any of them.</p>
+    <div id="importBody"></div>
   </div></div>
 </section>
 

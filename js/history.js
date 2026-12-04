@@ -7,7 +7,7 @@ const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const fmt = v => (v < 0 ? '−$' : '$') + Math.abs(Math.round(v)).toLocaleString('en-US');
 const fmt2 = v => (v < 0 ? '−$' : '$') + Math.abs(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const TYPES = [['checking', 'Checking'], ['savings', 'Savings'], ['credit', 'Credit card'], ['brokerage', 'Brokerage'], ['retirement', '401(k) or IRA'], ['hsa', 'HSA'], ['loan', 'Loan'], ['other', 'Other']];
-const SLIP_LINES = [['fed', 'Federal tax'], ['ca', 'California tax'], ['ss', 'Social Security'], ['med', 'Medicare'], ['sdi', 'CA SDI'], ['k401', '401(k)'], ['hsa', 'HSA'], ['dcfsa', 'Dependent care FSA'], ['premiums', 'Health premiums']];
+const SLIP_LINES = [['periodsPerYear', 'Pay periods per year'], ['fed', 'Federal tax'], ['ca', 'California tax'], ['ss', 'Social Security'], ['med', 'Medicare'], ['sdi', 'CA SDI'], ['k401', '401(k)'], ['hsa', 'HSA'], ['dcfsa', 'Dependent care FSA'], ['premiums', 'Health premiums']];
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 let view = { year: 2026, filterCat: '', filterAcct: '', q: '', page: 0, importAcct: '' };
 
@@ -47,18 +47,23 @@ function analyze() {
 window.renderHistory = function () {
   const box = $('#historyBody'); if (!box || !App.data) return;
   const A = analyze(), { h, sum } = A;
-  const years = [...new Set([view.year, 2026, 2025, ...h.tx.map(t => +String(t.d).slice(0, 4)).filter(Boolean)])].sort((a, b) => b - a);
+  const years = [...new Set([view.year, 2026, 2025, ...h.tx.map(t => +String(t.d).slice(0, 4)).filter(Boolean), ...h.slips.map(x => +String(x.payDate).slice(0, 4)).filter(Boolean)])].sort((a, b) => b - a);
+  if (!h.tx.length && !h.slips.length) { box.innerHTML = `<div class="card"><h2>Nothing imported yet</h2><p>Go to <a href="#import">Import</a> and drop in your bank or Rocket Money export and your pay slips. This page fills in from there.</p></div>`; return; }
   box.innerHTML = `
     <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:end;margin-bottom:12px">
       <label class="f">Year<select id="hYear">${years.map(y => `<option${y === view.year ? ' selected' : ''}>${y}</option>`).join('')}</select></label>
-      <span class="note">${h.tx.length} transactions in ${h.accounts.length} account(s), ${h.slips.length} pay slip(s) saved.</span>
+      <span class="note">Using ${h.tx.length} transactions from ${h.accounts.length} account(s) and ${h.slips.length} pay slip(s). <a href="#import">Add or fix data</a></span>
     </div>
-    <div class="cols">
-      <div>${accountsCard(h)}${importCard(h)}${slipsCard(h)}</div>
-      <div>${flowCard(A)}${paycheckCard(A)}${summaryCard(A)}</div>
-    </div>
-    ${sum.count ? `<div class="cols">${budgetCard(A)}${habitsCard(A)}</div>${txCard(A)}` : ''}`;
+    <div class="cols"><div>${flowCard(A)}</div><div>${paycheckCard(A)}</div></div>
+    ${sum.count ? `<div class="cols"><div>${summaryCard(A)}</div><div>${habitsCard(A)}</div></div><div class="cols">${budgetCard(A)}<div></div></div>${txCard(A)}` : `<div class="card"><p>No transactions in ${view.year}. Pick another year or import statements for it.</p></div>`}`;
 };
+
+window.renderImportHub = function () {
+  const box = $('#importBody'); if (!box || !App.data) return;
+  const h = D();
+  box.innerHTML = `<div class="cols"><div>${importCard(h)}${accountsCard(h)}</div><div>${slipsCard(h)}</div></div>`;
+};
+const refresh = () => { renderHistory(); renderImportHub(); };
 
 function accountsCard(h) {
   const ppl = people();
@@ -90,8 +95,9 @@ function importCard(h) {
 }
 function slipsCard(h) {
   const ppl = people();
-  const yr = h.slips.filter(s => !s.payDate || String(s.payDate).startsWith(String(view.year))).sort((a, b) => String(a.payDate).localeCompare(String(b.payDate)));
-  return `<div class="card"><h2>${view.year} pay slips</h2>
+  const yr = [...h.slips].sort((a, b) => String(b.payDate || '9').localeCompare(String(a.payDate || '9')));
+  return `<div class="card"><h2>Pay slips</h2>
+    <p class="note">Any year, either of you. Look back uses them to check paychecks against your accounts; the button below updates your plan from the newest ones.</p>
     <label class="f">Whose<select id="hSlipPerson">${ppl.map(p => `<option>${esc(p)}</option>`).join('')}</select></label>
     <div class="drop" id="hSlipDrop" style="margin-top:10px"><p><b>Drop pay slips here (PDF or photo)</b></p><input type="file" id="hSlipFile" multiple accept=".pdf,image/png,image/jpeg,image/webp,application/pdf"></div>
     <p class="status" id="hSlipStatus" role="status"></p>
@@ -104,7 +110,9 @@ function slipsCard(h) {
         <button class="x" type="button" data-delslip="${sl.id}">Remove</button>
       </div>
       <details><summary class="note">All lines${sl.file ? ' · ' + esc(sl.file) : ''}${sl.edited ? ' · edited' : ''}</summary><div class="grid2" style="margin-top:6px">${SLIP_LINES.map(([k, l]) => `<label class="f">${l}<input data-slip2="${sl.id}" data-sf="${k}" value="${esc(sl[k] ?? 0)}" inputmode="decimal"></label>`).join('')}</div></details>
-    </div>`).join('')}</div>` : ''}
+    </div>`).join('')}</div>
+    <button class="btn pri" type="button" id="slipsToPlan" style="margin-top:10px">Use my latest pay slips in the plan</button>
+    <p class="status" id="slipsPlanMsg" role="status"></p>` : ''}
     </div>`;
 }
 function flowCard(A) {
@@ -213,7 +221,7 @@ function txCard(A) {
 }
 
 // ---------- events ----------
-const rerender = () => { App.save(); renderHistory(); };
+const rerender = () => { App.save(); refresh(); };
 document.addEventListener('change', e => {
   const t = e.target;
   if (t.id === 'hYear') { view.year = +t.value; view.page = 0; renderHistory(); }
@@ -274,6 +282,7 @@ document.addEventListener('click', e => {
   if (b.dataset.delrule != null) { D().rules.splice(+b.dataset.delrule, 1); rerender(); }
   if (b.id === 'txPrev') { view.page--; renderHistory(); }
   if (b.id === 'txNext') { view.page++; renderHistory(); }
+  if (b.id === 'slipsToPlan') { planFromSlips(); return; }
   if (b.id === 'budReset') { D().budgets = {}; rerender(); }
   if (b.id === 'budToPlan') {
     const A = analyze();
@@ -294,6 +303,36 @@ document.addEventListener('drop', e => {
   const files = [...e.dataTransfer.files]; if (!files.length) return;
   z.id === 'hDrop' ? importFiles(files) : importSlips(files);
 });
+
+// Newest three regular pay slips per person become that person's withholding, salary and 401(k) in the open plan
+function planFromSlips() {
+  const s = App.cur(), h = D(), names = [];
+  const FIELDS = ['gross', 'net', 'k401', 'hsa', 'dcfsa', 'fed', 'ca', 'ss', 'med', 'sdi', 'premiums'];
+  s.people.forEach((p, i) => {
+    const mine = h.slips.filter(x => x.person === p.name && !x.bonus && +x.gross > 0).sort((a, b) => String(b.payDate).localeCompare(String(a.payDate)));
+    if (!mine.length) return;
+    const use = mine.slice(0, 3);
+    const avg = Object.fromEntries(FIELDS.map(k => [k, use.reduce((a, x) => a + (+x[k] || 0), 0) / use.length]));
+    let ppy = +use[0].periodsPerYear || 0;
+    if (!ppy && mine.length >= 2) {
+      const gaps = mine.slice(0, 6).map((x, j, arr) => j ? (Date.parse(arr[j - 1].payDate) - Date.parse(x.payDate)) / 864e5 : null).filter(g => g > 0).sort((a, b) => a - b);
+      const g = gaps[gaps.length >> 1] || 0;
+      ppy = g <= 8 ? 52 : g <= 14.5 ? 26 : g <= 17 ? 24 : g <= 32 ? 12 : 0;
+    }
+    if (!ppy) ppy = 26;
+    p.payslip = { ...avg, periodsPerYear: ppy, label: `average of your latest ${use.length} pay slip${use.length > 1 ? 's' : ''}, through ${use[0].payDate}` };
+    const seg = p.segments.find(x => x.type === 'w2'); if (seg) seg.salary = Math.round(avg.gross * ppy);
+    p.k401Pct = Math.round(avg.k401 / avg.gross * 1000) / 10;
+    if (+s.hh.benefitsPerson === i) {
+      s.hh.premiumsMonthly = Math.round(avg.premiums * ppy / 12);
+      if (avg.hsa) { s.hh.hdhp = true; s.hh.hsaAnnual = Math.round(avg.hsa * ppy); }
+      if (avg.dcfsa) s.hh.dcfsa = Math.round(avg.dcfsa * ppy);
+    }
+    names.push(`${p.name} (${use.length})`);
+  });
+  App.recompute(); if (App.rerenderInputs) App.rerenderInputs();
+  const m = $('#slipsPlanMsg'); if (m) m.textContent = names.length ? `Updated "${s.name}" from ${names.join(', ')}. Salary, 401(k) % and withholding now come from these slips.` : 'No pay slips match the names in your plan. Set "Whose" on each slip to a name from the Plan tab.';
+}
 
 // ---------- imports ----------
 async function importFiles(files) {
@@ -335,7 +374,7 @@ async function importFiles(files) {
         }
       }
     }
-    App.save(); renderHistory();
+    App.save(); refresh();
     if (st()) st().textContent = `Added ${added} row(s)${skipped ? `, skipped ${skipped} already imported` : ''}.${made.length ? ` Found ${made.length} new account(s): ${made.join(', ')}.` : ''}${flipped ? ' Card purchases were listed as positive, so signs were flipped.' : ''}`;
   } catch (err) { if (st()) st().textContent = 'Could not read that file: ' + (err.message || 'unknown error'); }
 }
@@ -348,11 +387,11 @@ async function importSlips(files) {
       const r = await Readers.readPayslip(f, m => { if (st()) st().textContent = `Slip ${i + 1} of ${files.length}: ${m}`; });
       const v = r.vals || {};
       const num = x => +String(x ?? '').replace(/[$,]/g, '') || 0;
-      h.slips.push({ id: uid(), person, payDate: toISO(v.payDate) || '', gross: num(v.gross), net: num(v.net), k401: num(v.k401), hsa: num(v.hsa), dcfsa: num(v.dcfsa), fed: num(v.fed), ca: num(v.ca), ss: num(v.ss), med: num(v.med), sdi: num(v.sdi), premiums: num(v.premiums), bonus: !!v.bonus, file: f.name });
+      h.slips.push({ id: uid(), person, payDate: toISO(v.payDate) || '', gross: num(v.gross), net: num(v.net), k401: num(v.k401), hsa: num(v.hsa), dcfsa: num(v.dcfsa), fed: num(v.fed), ca: num(v.ca), ss: num(v.ss), med: num(v.med), sdi: num(v.sdi), premiums: num(v.premiums), periodsPerYear: num(v.periodsPerYear), bonus: !!v.bonus, file: f.name });
       ok++;
     } catch (err) { if (st()) st().textContent = `${f.name}: ${err.message || 'could not read'}`; }
   }
-  App.save(); renderHistory();
+  App.save(); refresh();
   if (st()) st().textContent = `Read ${ok} of ${files.length}. Check pay dates and net pay in the list; those drive the paycheck check.`;
 }
 })();

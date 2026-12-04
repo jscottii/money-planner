@@ -50,6 +50,7 @@ function route() {
   if (t === 'settings') renderSettings();
   if (t === 'future' && window.renderFuture) renderFuture();
   if (t === 'review' && window.renderHistory) renderHistory();
+  if (t === 'import' && window.renderImportHub) renderImportHub();
 }
 window.addEventListener('hashchange', route);
 
@@ -345,148 +346,7 @@ function renderGuide() {
   if (window.renderTaxEditor) renderTaxEditor();
 }
 
-// ---------- imports ----------
-function wireDrop(zone, input, handler) {
-  input.addEventListener('change', () => input.files.length && handler([...input.files]));
-  zone.addEventListener('dragover', e => { e.preventDefault(); zone.classList.add('over'); });
-  zone.addEventListener('dragleave', () => zone.classList.remove('over'));
-  zone.addEventListener('drop', e => { e.preventDefault(); zone.classList.remove('over'); if (e.dataTransfer.files.length) handler([...e.dataTransfer.files]); });
-}
-
-// Bank statements
-const CATS = [['housing', 'Rent or mortgage'], ['cars', 'Car loans'], ['studentLoans', 'Student loans'], ['childcare', 'Childcare'], ['insurance', 'Insurance'], ['food', 'Food'], ['other', 'Everything else'], ['giving', 'Giving'], ['parents', 'Parents'], ['income', 'Income'], ['transfer', 'Transfer (ignore)']];
-let TX = [], TXO = {};
-async function handleBank(files) {
-  const st = $('#bankStatus'); TX = []; TXO = {}; let via = 'in your browser';
-  try {
-    for (const f of files) {
-      st.textContent = `Reading ${f.name}…`;
-      if (/\.csv$/i.test(f.name) || f.type === 'text/csv') TX.push(...E.normalizeTx(E.parseCSV(await f.text())));
-      else {
-        const r = await Readers.readStatementPdf(f, t => st.textContent = t);
-        TX.push(...r.tx); via = r.via;
-      }
-    }
-    st.textContent = TX.length ? `${TX.length} transactions read (${via}). Check the categories, then apply.` : 'No transactions found in those files.';
-    renderBank();
-  } catch (e) { st.textContent = 'Could not read that file: ' + (e.message || e.code || 'unknown error'); }
-}
-function renderBank() {
-  if (!TX.length) { $('#bankResult').innerHTML = ''; return; }
-  const sum = E.summarizeTx(TX, TXO);
-  const m = sum.monthly;
-  const cards = CATS.filter(([k]) => m[k]).map(([k, t]) => `<tr><td>${t}</td><td class="num">${fmt(Math.abs(m[k]))}</td></tr>`).join('');
-  const shown = TX.slice(0, 300);
-  $('#bankResult').innerHTML = `<h3>Monthly averages over ${sum.months} month(s)</h3><table><tbody>${cards}</tbody></table>
-    <button class="btn pri" type="button" id="bankApply" style="margin:12px 0">Use these as my monthly costs</button>
-    <details><summary>Check categories (${TX.length}${TX.length > 300 ? ', first 300 shown' : ''})</summary><div class="txlist"><table><tbody>${shown.map((t, i) => {
-      const k = TXO[i] || E.categorize(t);
-      return `<tr><td>${esc(t.date)}</td><td>${esc(t.desc)}</td><td class="num">${fmt(t.amount)}</td><td><select data-tx="${i}" aria-label="Category">${CATS.map(([c, l]) => `<option value="${c}"${c === k ? ' selected' : ''}>${l}</option>`).join('')}</select></td></tr>`;
-    }).join('')}</tbody></table></div></details>`;
-}
-$('#bankResult').addEventListener('change', e => { const i = e.target.dataset.tx; if (i != null) { TXO[i] = e.target.value; renderBank(); } });
-$('#bankResult').addEventListener('click', e => {
-  if (e.target.id !== 'bankApply') return;
-  const m = E.summarizeTx(TX, TXO).monthly; const h = S().hh;
-  for (const k of ['housing', 'cars', 'studentLoans', 'childcare', 'insurance', 'food', 'other']) h.fixed[k] = Math.round(Math.max(0, -(m[k] || 0)));
-  if (m.parents) h.parents = Math.round(Math.max(0, -m.parents));
-  h.fixedSource = 'your statements';
-  renderHousehold(); update(); $('#bankStatus').textContent = 'Applied. Your plan now uses these averages.';
-  location.hash = '#plan';
-});
-wireDrop($('#bankDrop'), $('#bankFile'), handleBank);
-
-// Pay slips: several at once, averaged per person
-const PSF = [['gross', 'Gross pay'], ['k401', '401(k)'], ['premiums', 'Health premiums'], ['hsa', 'HSA'], ['dcfsa', 'Dependent care FSA'], ['fed', 'Federal tax withheld'], ['ca', 'California tax withheld'], ['ss', 'Social Security'], ['med', 'Medicare'], ['sdi', 'CA SDI'], ['net', 'Net pay'], ['periodsPerYear', 'Pay periods per year']];
-let SLIPS = [];
-function renderPsPeople() { $('#psPerson').innerHTML = S().people.map((p, i) => `<option value="${i}">${esc(p.name)}</option>`).join(''); }
-function renderPsForm() {
-  if (!SLIPS.length) { $('#psForm').innerHTML = '<button class="btn" type="button" id="psManual" style="margin-top:12px">Type one in by hand</button>'; return; }
-  const people = S().people;
-  const counts = people.map((p, i) => SLIPS.filter(s => s.person === i && !s.skip).length);
-  $('#psForm').innerHTML = SLIPS.map((s, i) => `<div class="card" style="margin-top:12px;background:var(--bg)">
-      <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:end;justify-content:space-between">
-        <div><b>${esc(s.file)}</b>${s.vals.payDate ? ` <span class="note">paid ${esc(s.vals.payDate)}</span>` : ''}<div class="note">${esc(s.status || '')}</div></div>
-        <label class="f">Whose<select data-slip="${i}" data-f="person">${people.map((p, j) => `<option value="${j}"${j === s.person ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>
-        <button class="x" type="button" data-rmslip="${i}">Remove</button>
-      </div>
-      <details${s.open ? ' open' : ''}><summary>Numbers for this pay period</summary>
-        <div class="grid2" style="margin-top:8px">${PSF.map(([k, t]) => `<label class="f">${t}<input data-slip="${i}" data-f="${k}" value="${esc(s.vals[k] ?? '')}" inputmode="decimal"></label>`).join('')}</div>
-      </details>
-      ${s.text ? `<details><summary>What the reader saw (not saved)</summary><pre style="white-space:pre-wrap;font-size:12px;max-height:240px;overflow:auto">${esc(s.text)}</pre></details>` : ''}
-      <label class="c"><input type="checkbox" data-slip="${i}" data-f="skip"${s.skip ? ' checked' : ''}>Bonus or unusual check (leave out of the averages)</label>
-    </div>`).join('') +
-    `<label class="c"><input type="checkbox" name="setSalary" checked>Also set salary, 401(k) % and benefits from these slips</label>
-     <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn pri" type="submit">Use ${SLIPS.filter(s => !s.skip).length} pay slip(s)</button><button class="btn" type="button" id="psManual">Add one by hand</button><button class="btn" type="button" id="psClear">Clear list</button></div>
-     <p class="note">${people.map((p, i) => `${esc(p.name)}: ${counts[i]}`).join(' · ')}. Each person's slips are averaged per pay period.</p>`;
-}
-async function readSlip(s, f) {
-  const r = await Readers.readPayslip(f, t => { s.status = t; renderPsForm(); });
-  s.via = r.via; s.text = (r.text || '').slice(0, 6000);
-  return r.vals || {};
-}
-async function handlePs(files) {
-  const st = $('#psStatus'); const person = +$('#psPerson').value;
-  const added = files.map(f => ({ file: f.name, person, vals: {}, status: 'Waiting…', f }));
-  SLIPS.push(...added); renderPsForm();
-  let ok = 0;
-  for (const [n, s] of added.entries()) {
-    st.textContent = `Reading pay slip ${n + 1} of ${added.length}…`;
-    s.status = 'Reading…'; renderPsForm();
-    try {
-      const v = await readSlip(s, s.f);
-      s.vals = v; s.skip = !!v.bonus; s.status = (v.bonus ? 'Looks like a bonus check, so it is left out of the averages. ' : '') + `Read by the ${s.via}. Check against the slip.`; if (/missed/.test(s.via)) s.open = true; ok++;
-    } catch (e) { s.status = (e.message || 'Could not read it.') + ' Type the numbers in.'; s.open = true; }
-    delete s.f; renderPsForm();
-  }
-  st.textContent = `${ok} of ${added.length} read. Check the numbers, fix anything off, then press Use.`;
-}
-$('#psForm').addEventListener('input', e => {
-  const i = e.target.dataset.slip; if (i == null) return;
-  const s = SLIPS[+i], f = e.target.dataset.f;
-  if (f === 'person') { s.person = +e.target.value; renderPsForm(); }
-  else if (f === 'skip') { s.skip = e.target.checked; renderPsForm(); }
-  else s.vals[f] = e.target.value;
-});
-$('#psForm').addEventListener('click', e => {
-  const b = e.target.closest('button'); if (!b) return;
-  if (b.dataset.rmslip != null) { SLIPS.splice(+b.dataset.rmslip, 1); renderPsForm(); }
-  if (b.id === 'psManual') { SLIPS.push({ file: 'Typed in', person: +$('#psPerson').value, vals: { periodsPerYear: 26 }, status: '', open: true }); renderPsForm(); }
-  if (b.id === 'psClear') { SLIPS = []; renderPsForm(); $('#psStatus').textContent = ''; }
-});
-$('#psForm').addEventListener('submit', e => {
-  e.preventDefault();
-  const setSalary = new FormData(e.target).get('setSalary');
-  const numv = x => { const n = parseFloat(String(x ?? '').replace(/[$,]/g, '')); return Number.isFinite(n) ? n : 0; };
-  const used = SLIPS.filter(s => !s.skip);
-  if (!used.length) { $('#psStatus').textContent = 'No pay slips to use yet.'; return; }
-  if (used.some(s => !numv(s.vals.periodsPerYear))) { $('#psStatus').textContent = 'Each slip needs pay periods per year.'; return; }
-  const names = [];
-  S().people.forEach((p, i) => {
-    const mine = used.filter(s => s.person === i); if (!mine.length) return;
-    const avg = {};
-    for (const [k] of PSF) avg[k] = mine.reduce((a, s) => a + numv(s.vals[k]), 0) / mine.length;
-    const freq = {}; mine.forEach(s => { const pp = numv(s.vals.periodsPerYear); freq[pp] = (freq[pp] || 0) + 1; });
-    avg.periodsPerYear = +Object.keys(freq).sort((a, b) => freq[b] - freq[a])[0];
-    const dates = mine.map(s => s.vals.payDate).filter(Boolean).sort();
-    p.payslip = { ...avg, count: mine.length, label: `average of ${mine.length} pay slip${mine.length > 1 ? 's' : ''}${dates.length ? ', latest ' + dates[dates.length - 1] : ''}` };
-    if (setSalary && avg.gross) {
-      const seg = p.segments.find(s => s.type === 'w2'); if (seg) seg.salary = Math.round(avg.gross * avg.periodsPerYear);
-      p.k401Pct = Math.round(avg.k401 / avg.gross * 1000) / 10;
-      if (+S().hh.benefitsPerson === i) {
-        S().hh.premiumsMonthly = Math.round(avg.premiums * avg.periodsPerYear / 12);
-        if (avg.hsa) { S().hh.hdhp = true; S().hh.hsaAnnual = Math.round(avg.hsa * avg.periodsPerYear); }
-        if (avg.dcfsa) S().hh.dcfsa = Math.round(avg.dcfsa * avg.periodsPerYear);
-      }
-    }
-    names.push(`${p.name} (${mine.length})`);
-  });
-  renderPeople(); renderHousehold(); update();
-  $('#psStatus').textContent = `Applied: ${names.join(', ')}. Withholding now comes from the averaged slips.`;
-});
-wireDrop($('#psDrop'), $('#psFile'), handlePs);
-
-function renderAll() { renderScenarioMenu(); renderPeople(); renderHousehold(); renderPsPeople(); renderPsForm(); R = E.compute(S()); renderResults(); route(); }
+function renderAll() { renderScenarioMenu(); renderPeople(); renderHousehold(); R = E.compute(S()); renderResults(); route(); }
 renderAll();
 App.boot = async function (initial) {
   if (initial && loadObj(initial)) renderAll();
