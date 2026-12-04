@@ -1,0 +1,289 @@
+// "Look back" tab: accounts, past statements and pay slips, paycheck check, spending breakdown, habits, budgets.
+(function () {
+'use strict';
+const H = window.History, E = window.PlannerEngine;
+const $ = s => document.querySelector(s);
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmt = v => (v < 0 ? '−$' : '$') + Math.abs(Math.round(v)).toLocaleString('en-US');
+const fmt2 = v => (v < 0 ? '−$' : '$') + Math.abs(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const TYPES = [['checking', 'Checking'], ['savings', 'Savings'], ['credit', 'Credit card'], ['brokerage', 'Brokerage'], ['retirement', '401(k) or IRA'], ['hsa', 'HSA'], ['loan', 'Loan'], ['other', 'Other']];
+const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+let view = { year: 2026, filterCat: '', filterAcct: '', q: '', page: 0, importAcct: '' };
+
+function D() {
+  const st = App.data();
+  if (!st.history) st.history = { accounts: [], tx: [], slips: [], rules: [], budgets: {} };
+  const h = st.history; h.accounts ||= []; h.tx ||= []; h.slips ||= []; h.rules ||= []; h.budgets ||= {};
+  return h;
+}
+const people = () => App.cur().people.map(p => p.name);
+const uid = () => Math.random().toString(36).slice(2, 10);
+function toISO(d) {
+  const s = String(d || '').trim();
+  let m = s.match(/^(\d{4})-(\d{2})-(\d{2})/); if (m) return `${m[1]}-${m[2]}-${m[3]}`;
+  m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})/); if (m) return `${m[3].length === 2 ? '20' + m[3] : m[3]}-${m[1].padStart(2, '0')}-${m[2].padStart(2, '0')}`;
+  const t = new Date(s); return isNaN(t) ? '' : `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`;
+}
+
+// ---------- resolve categories ----------
+function analyze() {
+  const h = D();
+  const acct = Object.fromEntries(h.accounts.map(a => [a.id, a]));
+  const live = h.tx.filter(t => acct[t.a] && acct[t.a].include !== false);
+  const transfers = H.findTransfers(live);
+  const rec = H.reconcile(h.slips.filter(s => String(s.payDate || '').startsWith(String(view.year))), live, h.accounts);
+  for (const t of live) {
+    t._cat = t.cat || (transfers.has(t.id) ? 'transfer' : rec.matchedIds.has(t.id) ? 'payroll' : H.categorize({ desc: t.desc, amt: t.amt, bankCat: t.bankCat }, h.rules, acct[t.a].type));
+  }
+  const sum = H.summarize(live.map(t => ({ ...t, cat: t._cat })), view.year);
+  const budgets = H.suggestBudgets(sum);
+  const rc = H.recurring(sum.list);
+  return { h, acct, live, rec, sum, budgets, rc, tips: H.insights(sum, rc) };
+}
+
+// ---------- render ----------
+window.renderHistory = function () {
+  const box = $('#historyBody'); if (!box || !App.data) return;
+  const A = analyze(), { h, sum } = A;
+  const years = [...new Set([view.year, 2026, 2025, ...h.tx.map(t => +String(t.d).slice(0, 4)).filter(Boolean)])].sort((a, b) => b - a);
+  box.innerHTML = `
+    <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:end;margin-bottom:12px">
+      <label class="f">Year<select id="hYear">${years.map(y => `<option${y === view.year ? ' selected' : ''}>${y}</option>`).join('')}</select></label>
+      <span class="note">${h.tx.length} transactions in ${h.accounts.length} account(s), ${h.slips.length} pay slip(s) saved.</span>
+    </div>
+    <div class="cols">
+      <div>${accountsCard(h)}${importCard(h)}${slipsCard(h)}</div>
+      <div>${paycheckCard(A)}${summaryCard(A)}</div>
+    </div>
+    ${sum.count ? `<div class="cols">${budgetCard(A)}${habitsCard(A)}</div>${txCard(A)}` : ''}`;
+};
+
+function accountsCard(h) {
+  const ppl = people();
+  return `<div class="card"><h2>Your accounts</h2>
+    <p class="note">Name each account and say what kind it is and whose it is. Transfers between accounts you've added are matched up and left out of spending.</p>
+    ${h.accounts.length ? h.accounts.map(a => `<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:end;padding:10px 0;border-bottom:1px solid var(--line)">
+      <label class="f" style="flex:1 1 180px">Name<input data-acct="${a.id}" data-af="name" value="${esc(a.name)}"></label>
+      <label class="f">Type<select data-acct="${a.id}" data-af="type">${TYPES.map(([k, l]) => `<option value="${k}"${a.type === k ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
+      <label class="f">Whose<select data-acct="${a.id}" data-af="owner">${[...ppl, 'Joint'].map(p => `<option${a.owner === p ? ' selected' : ''}>${esc(p)}</option>`).join('')}</select></label>
+      <label class="c"><input type="checkbox" data-acct="${a.id}" data-af="include"${a.include !== false ? ' checked' : ''}>Count it</label>
+      <span class="note" style="min-height:44px;display:flex;align-items:center">${h.tx.filter(t => t.a === a.id).length} rows</span>
+      <button class="x" type="button" data-delacct="${a.id}">Remove</button></div>`).join('') : '<p>No accounts yet. Add one, then import its statements.</p>'}
+    <form id="addAcct" style="display:flex;gap:8px;flex-wrap:wrap;align-items:end;margin-top:10px">
+      <label class="f" style="flex:1 1 160px">New account name<input id="naName" placeholder="Chase checking" autocomplete="off"></label>
+      <label class="f">Type<select id="naType">${TYPES.map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select></label>
+      <label class="f">Whose<select id="naOwner">${[...ppl, 'Joint'].map(p => `<option>${esc(p)}</option>`).join('')}</select></label>
+      <button class="btn" type="submit">Add account</button>
+    </form></div>`;
+}
+function importCard(h) {
+  if (!h.accounts.length) return '';
+  const sel = view.importAcct && h.accounts.find(a => a.id === view.importAcct) ? view.importAcct : h.accounts[0].id;
+  view.importAcct = sel;
+  return `<div class="card"><h2>Import statements</h2>
+    <label class="f">Into account<select id="hImpAcct">${h.accounts.map(a => `<option value="${a.id}"${a.id === sel ? ' selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label>
+    <div class="drop" id="hDrop" style="margin-top:10px"><p><b>Drop CSV or PDF statements here</b></p><input type="file" id="hFile" multiple accept=".csv,.pdf,text/csv,application/pdf"></div>
+    <p class="status" id="hStatus" role="status"></p>
+    <p class="note">Already-imported rows are skipped, so overlapping statements are fine.</p></div>`;
+}
+function slipsCard(h) {
+  const ppl = people();
+  const yr = h.slips.filter(s => !s.payDate || String(s.payDate).startsWith(String(view.year))).sort((a, b) => String(a.payDate).localeCompare(String(b.payDate)));
+  return `<div class="card"><h2>${view.year} pay slips</h2>
+    <label class="f">Whose<select id="hSlipPerson">${ppl.map(p => `<option>${esc(p)}</option>`).join('')}</select></label>
+    <div class="drop" id="hSlipDrop" style="margin-top:10px"><p><b>Drop pay slips here (PDF or photo)</b></p><input type="file" id="hSlipFile" multiple accept=".pdf,image/png,image/jpeg,image/webp,application/pdf"></div>
+    <p class="status" id="hSlipStatus" role="status"></p>
+    ${yr.length ? `<div class="scroll" style="max-height:320px"><table class="stack"><thead><tr><th>Pay date</th><th>Whose</th><th class="num">Gross</th><th class="num">Net</th><th class="num">401(k)</th><th></th></tr></thead><tbody>${yr.map(s => `<tr>
+      <td><input data-slip2="${s.id}" data-sf="payDate" value="${esc(s.payDate)}" style="width:8.5em;min-height:36px;border:1px solid var(--line);border-radius:6px;background:var(--bg);padding:2px 6px"></td>
+      <td><select data-slip2="${s.id}" data-sf="person">${ppl.map(p => `<option${s.person === p ? ' selected' : ''}>${esc(p)}</option>`).join('')}</select></td>
+      <td class="num"><input data-slip2="${s.id}" data-sf="gross" value="${esc(s.gross ?? '')}" inputmode="decimal" style="width:6.5em;text-align:right;min-height:36px;border:1px solid var(--line);border-radius:6px;background:var(--bg);padding:2px 6px"></td>
+      <td class="num"><input data-slip2="${s.id}" data-sf="net" value="${esc(s.net ?? '')}" inputmode="decimal" style="width:6.5em;text-align:right;min-height:36px;border:1px solid var(--line);border-radius:6px;background:var(--bg);padding:2px 6px"></td>
+      <td class="num">${fmt(+s.k401 || 0)}</td>
+      <td><button class="x" type="button" data-delslip="${s.id}">Remove</button></td></tr>`).join('')}</tbody></table></div>` : ''}
+    </div>`;
+}
+function paycheckCard(A) {
+  const { rec, h } = A;
+  const res = rec.results;
+  if (!res.length) return `<div class="card"><h2>Paycheck check</h2><p>Add ${view.year} pay slips and your checking and savings statements. Every paycheck's net pay is matched to a deposit, including pay split across accounts, and anything that didn't land in an account you've added gets flagged.</p></div>`;
+  const miss = res.filter(r => r.status !== 'found');
+  const lost = miss.reduce((a, r) => a + (r.missing || 0), 0);
+  const nm = a => esc((A.acct[a] || {}).name || '');
+  return `<div class="card"><h2>Paycheck check</h2>
+    <p>${res.length - miss.length} of ${res.length} paychecks found in your accounts.${miss.length ? ` <b>${fmt(lost)}</b> of net pay didn't show up in any account you've added.` : ' Everything is accounted for.'}</p>
+    ${miss.length ? `<div class="warn">${miss.map(r => `<div style="margin:4px 0">${esc(r.slip.person || '')} · paid ${esc(r.slip.payDate)} · net ${fmt2(+r.slip.net)}: ${r.status === 'partial' ? `only ${fmt2(r.found)} arrived (${r.deposits.map(d => nm(d.a)).join(', ')}); <b>${fmt2(r.missing)}</b> went somewhere else` : r.status === 'unknown' ? esc(r.note) : '<b>not found</b> in any checking or savings account you\'ve added'}</div>`).join('')}
+      <p class="note" style="margin-top:6px">Usually this means part of the paycheck goes to an account you haven't imported (a second savings account, your spouse's account, a credit union). Add that account, or check the direct deposit split with payroll.</p></div>` : ''}
+    ${rec.orphan.length ? `<div class="warn ok"><b>${rec.orphan.length} paycheck deposit(s) have no matching pay slip</b>, totaling ${fmt(rec.orphan.reduce((a, t) => a + t.amt, 0))}. Add those pay slips to complete the picture.</div>` : ''}
+    <p class="note">Before your paycheck hit the bank, ${fmt(rec.pretax.k401)} went to 401(k)${rec.pretax.hsa ? `, ${fmt(rec.pretax.hsa)} to the HSA` : ''}${rec.pretax.dcfsa ? `, ${fmt(rec.pretax.dcfsa)} to dependent care FSA` : ''} this year. ${h.accounts.some(a => a.type === 'retirement') ? '' : 'Add your 401(k) as an account to track it.'}</p>
+  </div>`;
+}
+function summaryCard(A) {
+  const { sum } = A;
+  if (!sum.count) return `<div class="card"><h2>Where the money went</h2><p>Import ${view.year} statements to see this.</p></div>`;
+  const n = sum.nMonths, give = (sum.byCat.giving || 0) + (sum.byCat.parents || 0);
+  const max = Math.max(1, ...Object.values(sum.byMonth));
+  const cats = Object.entries(sum.byCat).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
+  const top = Math.max(1, cats[0] ? cats[0][1] : 1);
+  return `<div class="card"><h2>Where the money went in ${view.year}</h2>
+    <div class="figs" style="margin-top:6px"><div><b>${fmt(sum.income)}</b><span>came in</span></div><div><b>${fmt(sum.spend)}</b><span>spent, ${fmt(sum.spend / n)}/mo</span></div><div><b>${fmt(give)}</b><span>given</span></div><div><b>${fmt(sum.income - sum.spend)}</b><span>kept</span></div></div>
+    <p class="note">${n} month(s) of data: ${esc(sum.months[0] || '')} to ${esc(sum.months[sum.months.length - 1] || '')}. Transfers between your accounts and money moved to investments are left out.</p>
+    <h3>By month</h3><div class="wf">${sum.months.map(m => `<div><span>${MON[+m.slice(5) - 1]}</span><span class="bar" style="width:${sum.byMonth[m] / max * 100}%;background:var(--claret)"></span><span class="num">${fmt(sum.byMonth[m])}</span></div>`).join('')}</div>
+    <h3 style="margin-top:14px">By category</h3><div class="wf">${cats.map(([k, v]) => `<div><span>${esc(H.LABEL[k])}</span><span class="bar" style="width:${v / top * 100}%;background:${H.KIND[k] === 'fixed' ? 'var(--mute)' : H.KIND[k] === 'giving' ? 'var(--gold)' : 'var(--teal)'}"></span><span class="num">${fmt(v / n)}/mo</span></div>`).join('')}</div>
+    <p class="note">Grey: hard to change. Teal: flexible. Gold: giving.</p></div>`;
+}
+function budgetCard(A) {
+  const h = A.h, b = A.budgets;
+  const rows = b.map(x => ({ ...x, mine: h.budgets[x.k] != null ? +h.budgets[x.k] : x.budget }));
+  const save = rows.reduce((a, r) => a + Math.max(0, r.avg - r.mine), 0);
+  return `<div class="card"><h2>Suggested monthly budget</h2>
+    <p>Based on how you actually spent in ${view.year}. These budgets would free up about <b>${fmt(save)}</b> a month (${fmt(save * 12)} a year) without touching fixed bills or giving.</p>
+    <div class="scroll"><table class="stack"><thead><tr><th>Category</th><th class="num">You spent / mo</th><th class="num">Budget</th><th>Why</th></tr></thead><tbody>${rows.map(r => `<tr>
+      <td>${esc(r.label)}</td><td class="num">${fmt(r.avg)}</td>
+      <td class="num"><input data-bud="${r.k}" value="${Math.round(r.mine)}" inputmode="decimal" style="width:6em;text-align:right;min-height:36px;border:1px solid var(--line);border-radius:6px;background:var(--bg);padding:2px 6px"></td>
+      <td class="note">${esc(h.budgets[r.k] != null ? 'Your number' : r.why)}</td></tr>`).join('')}
+      <tr class="tot"><td>Total</td><td class="num">${fmt(rows.reduce((a, r) => a + r.avg, 0))}</td><td class="num">${fmt(rows.reduce((a, r) => a + r.mine, 0))}</td><td></td></tr></tbody></table></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px"><button class="btn pri" type="button" id="budToPlan">Use these budgets in my plan</button><button class="btn" type="button" id="budReset">Back to suggestions</button></div>
+    <p class="status" id="budMsg" role="status"></p></div>`;
+}
+function habitsCard(A) {
+  return `<div class="card"><h2>Spending habits</h2>${A.tips.map(t => `<div class="warn${t.level === 'ok' ? ' ok' : ''}" style="${t.level === 'info' ? 'border-left-color:var(--slate);background:none' : ''}"><b>${esc(t.t)}</b>${t.d ? `<div>${esc(t.d)}</div>` : ''}</div>`).join('')}
+    ${A.rc.length ? `<h3 style="margin-top:12px">Repeat charges</h3><table class="stack"><thead><tr><th>Merchant</th><th class="num">Per month</th><th class="num">Per year</th></tr></thead><tbody>${A.rc.slice(0, 12).map(r => `<tr><td>${esc(r.name)}</td><td class="num">${fmt2(r.monthly)}</td><td class="num">${fmt(r.yearly)}</td></tr>`).join('')}</tbody></table>` : ''}</div>`;
+}
+function txCard(A) {
+  const { live, acct } = A;
+  let list = live.filter(t => String(t.d).startsWith(String(view.year)));
+  if (view.filterCat) list = list.filter(t => t._cat === view.filterCat);
+  if (view.filterAcct) list = list.filter(t => t.a === view.filterAcct);
+  if (view.q) { const q = view.q.toLowerCase(); list = list.filter(t => t.desc.toLowerCase().includes(q)); }
+  list.sort((a, b) => b.d.localeCompare(a.d));
+  const per = 150, pages = Math.max(1, Math.ceil(list.length / per)); view.page = Math.min(view.page, pages - 1);
+  const shown = list.slice(view.page * per, view.page * per + per);
+  const catOpts = k => H.CATS.map(([c, l]) => `<option value="${c}"${c === k ? ' selected' : ''}>${esc(l)}</option>`).join('');
+  return `<div class="card"><h2>Transactions</h2>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:end">
+      <label class="f" style="flex:1 1 180px">Search<input id="txQ" value="${esc(view.q)}" placeholder="merchant or description"></label>
+      <label class="f">Category<select id="txCat"><option value="">All</option>${catOpts(view.filterCat)}</select></label>
+      <label class="f">Account<select id="txAcct"><option value="">All</option>${A.h.accounts.map(a => `<option value="${a.id}"${a.id === view.filterAcct ? ' selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label>
+    </div>
+    <p class="note">${list.length} rows, total ${fmt2(list.reduce((a, t) => a + t.amt, 0))}. Change a category to fix it; tick "always" to apply it to every row with that merchant.</p>
+    <div class="txlist" style="max-height:560px"><table><tbody>${shown.map(t => `<tr><td style="white-space:nowrap">${esc(t.d)}</td><td>${esc(t.desc)}<div class="note">${esc((acct[t.a] || {}).name || '')}</div></td><td class="num">${fmt2(t.amt)}</td>
+      <td><select data-txid="${esc(t.id)}" aria-label="Category">${catOpts(t._cat)}</select><label class="c" style="min-height:28px;font-size:12px"><input type="checkbox" data-always="${esc(t.id)}" style="width:16px;height:16px">always</label></td></tr>`).join('')}</tbody></table></div>
+    ${pages > 1 ? `<div style="display:flex;gap:8px;align-items:center;margin-top:8px"><button class="btn" type="button" id="txPrev"${view.page ? '' : ' disabled'}>Previous</button><span class="note">Page ${view.page + 1} of ${pages}</span><button class="btn" type="button" id="txNext"${view.page < pages - 1 ? '' : ' disabled'}>Next</button></div>` : ''}
+    ${A.h.rules.length ? `<details style="margin-top:10px"><summary>Your category rules (${A.h.rules.length})</summary>${A.h.rules.map((r, i) => `<div>"${esc(r.match)}" → ${esc(H.LABEL[r.cat])} <button class="x" type="button" data-delrule="${i}">Remove</button></div>`).join('')}</details>` : ''}
+  </div>`;
+}
+
+// ---------- events ----------
+const rerender = () => { App.save(); renderHistory(); };
+document.addEventListener('change', e => {
+  const t = e.target;
+  if (t.id === 'hYear') { view.year = +t.value; view.page = 0; renderHistory(); }
+  if (t.id === 'hImpAcct') view.importAcct = t.value;
+  if (t.dataset.acct) { const a = D().accounts.find(x => x.id === t.dataset.acct); const f = t.dataset.af; a[f] = f === 'include' ? t.checked : t.value; rerender(); }
+  if (t.dataset.slip2) { const s = D().slips.find(x => x.id === t.dataset.slip2); const f = t.dataset.sf; s[f] = f === 'payDate' ? toISO(t.value) || t.value : f === 'person' ? t.value : +String(t.value).replace(/[$,]/g, '') || 0; rerender(); }
+  if (t.dataset.txid) {
+    const h = D(); const tx = h.tx.find(x => x.id === t.dataset.txid); if (!tx) return;
+    const always = document.querySelector(`[data-always="${CSS.escape(t.dataset.txid)}"]`);
+    if (always && always.checked) {
+      const key = H.normDesc(tx.desc) || tx.desc.toLowerCase().slice(0, 20);
+      const match = tx.desc.toLowerCase().includes(key) ? key : tx.desc.toLowerCase().slice(0, 20);
+      h.rules = h.rules.filter(r => r.match !== match); h.rules.unshift({ match, cat: t.value });
+      h.tx.forEach(x => { if (x.cat && x.desc.toLowerCase().includes(match)) delete x.cat; });
+    } else tx.cat = t.value;
+    rerender();
+  }
+  if (t.id === 'txCat') { view.filterCat = t.value; view.page = 0; renderHistory(); }
+  if (t.id === 'txAcct') { view.filterAcct = t.value; view.page = 0; renderHistory(); }
+  if (t.dataset.bud) { const v = parseFloat(t.value); if (Number.isFinite(v)) D().budgets[t.dataset.bud] = v; rerender(); }
+  if (t.id === 'hFile' && t.files.length) importFiles([...t.files]);
+  if (t.id === 'hSlipFile' && t.files.length) importSlips([...t.files]);
+});
+let qTimer = null;
+document.addEventListener('input', e => {
+  if (e.target.id !== 'txQ') return;
+  clearTimeout(qTimer); qTimer = setTimeout(() => { view.q = e.target.value; view.page = 0; renderHistory(); const el = $('#txQ'); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } }, 300);
+});
+document.addEventListener('submit', e => {
+  if (e.target.id !== 'addAcct') return;
+  e.preventDefault();
+  const name = $('#naName').value.trim(); if (!name) return;
+  const a = { id: uid(), name, type: $('#naType').value, owner: $('#naOwner').value, include: true };
+  D().accounts.push(a); view.importAcct = a.id; rerender();
+});
+document.addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.delacct) {
+    if (!b.dataset.armed) { b.dataset.armed = '1'; b.textContent = 'Click again: removes its rows'; return; }
+    const h = D(); h.accounts = h.accounts.filter(a => a.id !== b.dataset.delacct); h.tx = h.tx.filter(t => t.a !== b.dataset.delacct); rerender();
+  }
+  if (b.dataset.delslip) { const h = D(); h.slips = h.slips.filter(s => s.id !== b.dataset.delslip); rerender(); }
+  if (b.dataset.delrule != null) { D().rules.splice(+b.dataset.delrule, 1); rerender(); }
+  if (b.id === 'txPrev') { view.page--; renderHistory(); }
+  if (b.id === 'txNext') { view.page++; renderHistory(); }
+  if (b.id === 'budReset') { D().budgets = {}; rerender(); }
+  if (b.id === 'budToPlan') {
+    const A = analyze();
+    const rows = A.budgets.map(x => ({ ...x, budget: D().budgets[x.k] != null ? +D().budgets[x.k] : x.budget }));
+    const m = H.toPlanBuckets(rows), s = App.cur();
+    Object.assign(s.hh.fixed, Object.fromEntries(Object.entries(m.fixed).map(([k, v]) => [k, Math.round(v)])));
+    if (m.parents) s.hh.parents = Math.round(m.parents);
+    s.hh.fixedSource = `${view.year} budgets`;
+    App.recompute(); if (App.rerenderInputs) App.rerenderInputs();
+    $('#budMsg').textContent = `Applied to "${s.name}". Monthly costs in the Plan tab now use these budgets.`;
+  }
+});
+document.addEventListener('dragover', e => { const z = e.target.closest && e.target.closest('#hDrop,#hSlipDrop'); if (z) { e.preventDefault(); z.classList.add('over'); } });
+document.addEventListener('dragleave', e => { const z = e.target.closest && e.target.closest('#hDrop,#hSlipDrop'); if (z) z.classList.remove('over'); });
+document.addEventListener('drop', e => {
+  const z = e.target.closest && e.target.closest('#hDrop,#hSlipDrop'); if (!z) return;
+  e.preventDefault(); z.classList.remove('over');
+  const files = [...e.dataTransfer.files]; if (!files.length) return;
+  z.id === 'hDrop' ? importFiles(files) : importSlips(files);
+});
+
+// ---------- imports ----------
+async function importFiles(files) {
+  const h = D(), a = h.accounts.find(x => x.id === ($('#hImpAcct') || {}).value) || h.accounts[0];
+  const st = () => $('#hStatus');
+  if (!a) return;
+  const have = new Set(h.tx.map(t => t.id));
+  let added = 0, skipped = 0, flipped = false;
+  try {
+    for (const f of files) {
+      if (st()) st().textContent = `Reading ${f.name}…`;
+      let rows;
+      if (/\.csv$/i.test(f.name) || f.type === 'text/csv') rows = E.normalizeTx(E.parseCSV(await f.text())).map(t => ({ d: toISO(t.date), desc: t.desc, amt: t.amount, bankCat: t.cat }));
+      else rows = (await Readers.readStatementPdf(f, m => { if (st()) st().textContent = m; })).tx.map(t => ({ d: toISO(t.date), desc: t.desc, amt: t.amount, bankCat: '' }));
+      // A credit card export where purchases come in positive: flip so spending is negative
+      if (a.type === 'credit' && rows.length && rows.filter(r => r.amt > 0).length > rows.length * .6) { rows = rows.map(r => ({ ...r, amt: -r.amt })); flipped = true; }
+      const seen = {};
+      for (const r of rows) {
+        if (!r.d) continue;
+        const base = `${a.id}|${r.d}|${r.amt.toFixed(2)}|${r.desc.toLowerCase().slice(0, 40)}`;
+        seen[base] = (seen[base] || 0) + 1;
+        const id = base + '|' + seen[base];
+        if (have.has(id)) { skipped++; continue; }
+        have.add(id); h.tx.push({ id, a: a.id, d: r.d, desc: r.desc, amt: Math.round(r.amt * 100) / 100, bankCat: r.bankCat || '' }); added++;
+      }
+    }
+    App.save(); renderHistory();
+    if (st()) st().textContent = `Added ${added} row(s) to ${a.name}${skipped ? `, skipped ${skipped} already imported` : ''}.${flipped ? ' Card purchases were listed as positive, so signs were flipped.' : ''}`;
+  } catch (err) { if (st()) st().textContent = 'Could not read that file: ' + (err.message || 'unknown error'); }
+}
+async function importSlips(files) {
+  const h = D(), person = ($('#hSlipPerson') || {}).value || people()[0];
+  const st = () => $('#hSlipStatus');
+  let ok = 0;
+  for (const [i, f] of files.entries()) {
+    try {
+      const r = await Readers.readPayslip(f, m => { if (st()) st().textContent = `Slip ${i + 1} of ${files.length}: ${m}`; });
+      const v = r.vals || {};
+      const num = x => +String(x ?? '').replace(/[$,]/g, '') || 0;
+      h.slips.push({ id: uid(), person, payDate: toISO(v.payDate) || '', gross: num(v.gross), net: num(v.net), k401: num(v.k401), hsa: num(v.hsa), dcfsa: num(v.dcfsa), fed: num(v.fed), ca: num(v.ca), ss: num(v.ss), med: num(v.med), sdi: num(v.sdi), premiums: num(v.premiums), bonus: !!v.bonus, file: f.name });
+      ok++;
+    } catch (err) { if (st()) st().textContent = `${f.name}: ${err.message || 'could not read'}`; }
+  }
+  App.save(); renderHistory();
+  if (st()) st().textContent = `Read ${ok} of ${files.length}. Check pay dates and net pay in the list; those drive the paycheck check.`;
+}
+})();

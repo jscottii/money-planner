@@ -39,7 +39,7 @@ function loadObj(o) {
 }
 
 // ---------- tabs ----------
-const TABS = ['plan', 'compare', 'future', 'import', 'guide', 'settings'];
+const TABS = ['plan', 'compare', 'future', 'review', 'import', 'guide', 'settings'];
 function route() {
   const t = TABS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'plan';
   document.querySelectorAll('[data-panel]').forEach(p => p.hidden = p.dataset.panel !== t);
@@ -49,6 +49,7 @@ function route() {
   if (t === 'plan') drawChart();
   if (t === 'settings') renderSettings();
   if (t === 'future' && window.renderFuture) renderFuture();
+  if (t === 'review' && window.renderHistory) renderHistory();
 }
 window.addEventListener('hashchange', route);
 
@@ -498,6 +499,7 @@ App.boot = async function (initial) {
 App.replace = function (o) { if (loadObj(o)) { renderAll(); queueSave(); return true; } return false; };
 App.data = () => store;
 App.cur = () => S();
+App.rerenderInputs = () => { renderPeople(); renderHousehold(); };
 App.result = () => R;
 App.save = () => queueSave();
 App.recompute = () => { R = E.compute(S()); renderResults(); queueSave(); };

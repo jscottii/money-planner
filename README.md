@@ -4,13 +4,21 @@ A household tax and cash-flow planner for 2027. It compares work setups (both on
 
 Static site: plain HTML and JavaScript, hosted on GitHub Pages. Optional Supabase backend for sign-in and syncing one plan across a household.
 
+## Tabs
+
+Plan (2027 by month), Compare (scenarios), Future (giving room, retirement, college, home), Look back (accounts, past statements and pay slips, paycheck check, spending breakdown, habits, budgets), Import (pay slips and statements for the plan), Guide (strategies and editable tax figures), Settings.
+
 ## What runs where
 
 - **Tax math, scenarios, CSV import:** in the browser.
 - **Pay slips and PDF statements:** read in the browser for free (pdf.js for PDFs, Tesseract OCR for photos). Optional: your own Anthropic API key in Settings for layouts the free reader misses. The key is stored only in that browser.
 - **Saving:** Supabase when configured and signed in (shared with everyone in the household); otherwise the browser's local storage. Settings has backup download and restore.
 
-## Set up Supabase (once)
+## Supabase
+
+This copy uses the WFD Meals Supabase project, with every planner table prefixed `mp_` so nothing collides. Guest (anonymous) sign-ins are kept out of the planner tables.
+
+## Set up Supabase from scratch (once)
 
 1. Create a project at supabase.com (free tier is fine).
 2. SQL Editor > New query > paste `supabase/schema.sql` > Run.
@@ -32,7 +40,7 @@ When you push changes, bump `version` in `js/config.js` (patch number for small 
 ## Tests
 
 ```
-node --test tests/engine.test.js tests/readers.test.js
+node --test tests/engine.test.js tests/readers.test.js tests/history.test.js
 ```
 
 ## Tax figures

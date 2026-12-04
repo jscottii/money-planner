@@ -101,3 +101,23 @@ grant execute on function public.mp_is_member(uuid) to authenticated;
 do $$ begin
   alter publication supabase_realtime add table public.mp_plans;
 exception when duplicate_object then null; end $$;
+
+-- If the project allows guest (anonymous) sign-ins, keep guests out of the planner.
+create or replace function public.mp_is_member(hid uuid) returns boolean
+language sql security definer stable set search_path = public as $$
+  select coalesce((auth.jwt() ->> 'is_anonymous')::boolean, false) = false
+     and exists (select 1 from mp_members where household_id = hid and user_id = auth.uid());
+$$;
+create or replace function public.mp_create_household(p_name text default 'Our household') returns uuid
+language plpgsql security definer set search_path = public as $$
+declare hid uuid;
+begin
+  if auth.uid() is null or coalesce((auth.jwt() ->> 'is_anonymous')::boolean, false) then raise exception 'sign in with an email account'; end if;
+  select household_id into hid from mp_members where user_id = auth.uid() order by created_at limit 1;
+  if hid is not null then return hid; end if;
+  insert into mp_households (name) values (coalesce(nullif(p_name, ''), 'Our household')) returning id into hid;
+  insert into mp_members (household_id, user_id, email, role) values (hid, auth.uid(), lower(auth.jwt() ->> 'email'), 'owner');
+  return hid;
+end $$;
+revoke all on function public.mp_create_household(text) from public, anon;
+grant execute on function public.mp_create_household(text) to authenticated;

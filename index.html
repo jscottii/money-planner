@@ -53,7 +53,7 @@ button,input,select{font:inherit;font-size:16px;color:inherit}
 <header class="top">
   <div class="brand">Money Planner</div>
   <nav class="tabs" aria-label="Sections">
-    <a href="#plan" data-tab="plan">Plan</a><a href="#compare" data-tab="compare">Compare</a><a href="#future" data-tab="future">Future</a><a href="#import" data-tab="import">Import</a><a href="#guide" data-tab="guide">Guide</a><a href="#settings" data-tab="settings">Settings</a>
+    <a href="#plan" data-tab="plan">Plan</a><a href="#compare" data-tab="compare">Compare</a><a href="#future" data-tab="future">Future</a><a href="#review" data-tab="review">Look back</a><a href="#import" data-tab="import">Import</a><a href="#guide" data-tab="guide">Guide</a><a href="#settings" data-tab="settings">Settings</a>
   </nav>
   <div class="scen">
     <label for="scenSel" class="save">Scenario</label>
@@ -150,6 +150,14 @@ tr.tot td{font-weight:800;border-top:2px solid var(--ink)}
   </div></div>
 </section>
 
+<section id="tab-review" data-panel="review" hidden>
+  <div class="band"><div class="wrap">
+    <h1>What actually happened</h1>
+    <p class="note">Add your accounts, import a year of statements and pay slips, and see where the money went. Rows sync with your household like the rest of the plan.</p>
+    <div id="historyBody"></div>
+  </div></div>
+</section>
+
 <section id="tab-import" data-panel="import" hidden>
   <div class="band"><div class="wrap">
     <h1>Bring in your real numbers</h1>
@@ -229,6 +237,8 @@ ol.order li{margin:6px 0}
 <script src="js/store.js"></script>
 <script src="js/app.js"></script>
 <script src="js/future.js"></script>
+<script src="js/history-engine.js"></script>
+<script src="js/history.js"></script>
 <script src="js/account.js"></script>
 <script>if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});</script>
 </body>
