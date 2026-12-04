@@ -121,3 +121,10 @@ begin
 end $$;
 revoke all on function public.mp_create_household(text) from public, anon;
 grant execute on function public.mp_create_household(text) to authenticated;
+
+-- Some projects don't auto-grant new tables to the API roles. RLS above still limits rows to household members.
+grant select, update on public.mp_households to authenticated;
+grant select, delete on public.mp_members to authenticated;
+grant select, insert, delete on public.mp_invites to authenticated;
+grant select, insert, update on public.mp_plans to authenticated;
+revoke all on public.mp_households, public.mp_members, public.mp_invites, public.mp_plans from anon;
