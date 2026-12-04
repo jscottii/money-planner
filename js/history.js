@@ -7,6 +7,7 @@ const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const fmt = v => (v < 0 ? '−$' : '$') + Math.abs(Math.round(v)).toLocaleString('en-US');
 const fmt2 = v => (v < 0 ? '−$' : '$') + Math.abs(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const TYPES = [['checking', 'Checking'], ['savings', 'Savings'], ['credit', 'Credit card'], ['brokerage', 'Brokerage'], ['retirement', '401(k) or IRA'], ['hsa', 'HSA'], ['loan', 'Loan'], ['other', 'Other']];
+const SLIP_LINES = [['fed', 'Federal tax'], ['ca', 'California tax'], ['ss', 'Social Security'], ['med', 'Medicare'], ['sdi', 'CA SDI'], ['k401', '401(k)'], ['hsa', 'HSA'], ['dcfsa', 'Dependent care FSA'], ['premiums', 'Health premiums']];
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 let view = { year: 2026, filterCat: '', filterAcct: '', q: '', page: 0, importAcct: '' };
 
@@ -38,7 +39,8 @@ function analyze() {
   const sum = H.summarize(live.map(t => ({ ...t, cat: t._cat })), view.year);
   const budgets = H.suggestBudgets(sum);
   const rc = H.recurring(sum.list);
-  return { h, acct, live, rec, sum, budgets, rc, tips: H.insights(sum, rc) };
+  const flow = H.flows(live.map(t => ({ ...t, cat: t._cat })), h.accounts.filter(a => a.include !== false), rec, view.year);
+  return { h, acct, live, rec, sum, budgets, rc, flow, tips: H.insights(sum, rc) };
 }
 
 // ---------- render ----------
@@ -53,7 +55,7 @@ window.renderHistory = function () {
     </div>
     <div class="cols">
       <div>${accountsCard(h)}${importCard(h)}${slipsCard(h)}</div>
-      <div>${paycheckCard(A)}${summaryCard(A)}</div>
+      <div>${flowCard(A)}${paycheckCard(A)}${summaryCard(A)}</div>
     </div>
     ${sum.count ? `<div class="cols">${budgetCard(A)}${habitsCard(A)}</div>${txCard(A)}` : ''}`;
 };
@@ -68,7 +70,7 @@ function accountsCard(h) {
       <label class="f">Whose<select data-acct="${a.id}" data-af="owner">${[...ppl, 'Joint'].map(p => `<option${a.owner === p ? ' selected' : ''}>${esc(p)}</option>`).join('')}</select></label>
       <label class="c"><input type="checkbox" data-acct="${a.id}" data-af="include"${a.include !== false ? ' checked' : ''}>Count it</label>
       <span class="note" style="min-height:44px;display:flex;align-items:center">${h.tx.filter(t => t.a === a.id).length} rows</span>
-      <button class="x" type="button" data-delacct="${a.id}">Remove</button></div>`).join('') : '<p>No accounts yet. Add one, then import its statements.</p>'}
+      <button class="x" type="button" data-delacct="${a.id}">Remove</button></div>`).join('') : '<p>No accounts yet. Import a Rocket Money or bank export below and they will be found automatically, or add one by hand.</p>'}
     <form id="addAcct" style="display:flex;gap:8px;flex-wrap:wrap;align-items:end;margin-top:10px">
       <label class="f" style="flex:1 1 160px">New account name<input id="naName" placeholder="Chase checking" autocomplete="off"></label>
       <label class="f">Type<select id="naType">${TYPES.map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select></label>
@@ -77,11 +79,11 @@ function accountsCard(h) {
     </form></div>`;
 }
 function importCard(h) {
-  if (!h.accounts.length) return '';
-  const sel = view.importAcct && h.accounts.find(a => a.id === view.importAcct) ? view.importAcct : h.accounts[0].id;
+  const sel = view.importAcct && (view.importAcct === '__auto' || h.accounts.find(a => a.id === view.importAcct)) ? view.importAcct : '__auto';
   view.importAcct = sel;
   return `<div class="card"><h2>Import statements</h2>
-    <label class="f">Into account<select id="hImpAcct">${h.accounts.map(a => `<option value="${a.id}"${a.id === sel ? ' selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label>
+    <label class="f">Into account<select id="hImpAcct"><option value="__auto"${sel === '__auto' ? ' selected' : ''}>Find the accounts in the file</option>${h.accounts.map(a => `<option value="${a.id}"${a.id === sel ? ' selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label>
+    <p class="note">A Rocket Money or Mint export lists every account in one file; each one is set up for you. Check the types and owners under Your accounts afterward.</p>
     <div class="drop" id="hDrop" style="margin-top:10px"><p><b>Drop CSV or PDF statements here</b></p><input type="file" id="hFile" multiple accept=".csv,.pdf,text/csv,application/pdf"></div>
     <p class="status" id="hStatus" role="status"></p>
     <p class="note">Already-imported rows are skipped, so overlapping statements are fine.</p></div>`;
@@ -93,14 +95,41 @@ function slipsCard(h) {
     <label class="f">Whose<select id="hSlipPerson">${ppl.map(p => `<option>${esc(p)}</option>`).join('')}</select></label>
     <div class="drop" id="hSlipDrop" style="margin-top:10px"><p><b>Drop pay slips here (PDF or photo)</b></p><input type="file" id="hSlipFile" multiple accept=".pdf,image/png,image/jpeg,image/webp,application/pdf"></div>
     <p class="status" id="hSlipStatus" role="status"></p>
-    ${yr.length ? `<div class="scroll" style="max-height:320px"><table class="stack"><thead><tr><th>Pay date</th><th>Whose</th><th class="num">Gross</th><th class="num">Net</th><th class="num">401(k)</th><th></th></tr></thead><tbody>${yr.map(s => `<tr>
-      <td><input data-slip2="${s.id}" data-sf="payDate" value="${esc(s.payDate)}" style="width:8.5em;min-height:36px;border:1px solid var(--line);border-radius:6px;background:var(--bg);padding:2px 6px"></td>
-      <td><select data-slip2="${s.id}" data-sf="person">${ppl.map(p => `<option${s.person === p ? ' selected' : ''}>${esc(p)}</option>`).join('')}</select></td>
-      <td class="num"><input data-slip2="${s.id}" data-sf="gross" value="${esc(s.gross ?? '')}" inputmode="decimal" style="width:6.5em;text-align:right;min-height:36px;border:1px solid var(--line);border-radius:6px;background:var(--bg);padding:2px 6px"></td>
-      <td class="num"><input data-slip2="${s.id}" data-sf="net" value="${esc(s.net ?? '')}" inputmode="decimal" style="width:6.5em;text-align:right;min-height:36px;border:1px solid var(--line);border-radius:6px;background:var(--bg);padding:2px 6px"></td>
-      <td class="num">${fmt(+s.k401 || 0)}</td>
-      <td><button class="x" type="button" data-delslip="${s.id}">Remove</button></td></tr>`).join('')}</tbody></table></div>` : ''}
+    ${yr.length ? `<div style="max-height:460px;overflow:auto">${yr.map(sl => `<div style="border-bottom:1px solid var(--line);padding:8px 0">
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:end">
+        <label class="f">Pay date<input data-slip2="${sl.id}" data-sf="payDate" value="${esc(sl.payDate)}" style="width:8.5em"></label>
+        <label class="f">Whose<select data-slip2="${sl.id}" data-sf="person">${ppl.map(p => `<option${sl.person === p ? ' selected' : ''}>${esc(p)}</option>`).join('')}</select></label>
+        <label class="f">Gross<input data-slip2="${sl.id}" data-sf="gross" value="${esc(sl.gross ?? '')}" inputmode="decimal" style="width:7em"></label>
+        <label class="f">Net<input data-slip2="${sl.id}" data-sf="net" value="${esc(sl.net ?? '')}" inputmode="decimal" style="width:7em"></label>
+        <button class="x" type="button" data-delslip="${sl.id}">Remove</button>
+      </div>
+      <details><summary class="note">All lines${sl.file ? ' · ' + esc(sl.file) : ''}${sl.edited ? ' · edited' : ''}</summary><div class="grid2" style="margin-top:6px">${SLIP_LINES.map(([k, l]) => `<label class="f">${l}<input data-slip2="${sl.id}" data-sf="${k}" value="${esc(sl[k] ?? 0)}" inputmode="decimal"></label>`).join('')}</div></details>
+    </div>`).join('')}</div>` : ''}
     </div>`;
+}
+function flowCard(A) {
+  const f = A.flow;
+  if (!A.sum.count && !f.payTotal) return '';
+  const max = Math.max(1, f.income, f.spent + f.given + Math.max(0, f.savedTotal));
+  const bar = (label, v, color, note = '') => `<div><span>${label}</span><span class="bar" style="width:${Math.max(.5, Math.abs(v) / max * 100)}%;background:${color}"></span><span class="num">${fmt(v)}</span></div>${note ? `<div class="note" style="margin:-2px 0 4px">${note}</div>` : ''}`;
+  const tl = { savings: 'savings', brokerage: 'investing', retirement: 'retirement', hsa: 'HSA', external: 'investing' };
+  return `<div class="card"><h2>Where your money goes</h2>
+    ${f.payTo.length ? `<h3>Your paychecks land in</h3><div class="wf">${f.payTo.map(p => bar(esc(p.name), p.amount, H.SAVE_TYPES.includes(p.type) ? 'var(--teal)' : 'var(--slate)', `${Math.round(p.share * 100)}% of take-home pay`)).join('')}</div>
+      ${f.missingPay > 1 ? `<p class="warn">${fmt(f.missingPay)} of net pay on your pay slips never showed up in these accounts. See Paycheck check below.</p>` : ''}
+      <p class="note">${f.payTo.some(p => H.SAVE_TYPES.includes(p.type)) ? 'Part of your pay goes straight to savings. That automatic split is the most reliable way to save.' : 'All of your pay lands in spending accounts. Splitting a fixed amount straight to savings through payroll makes saving automatic.'}</p>` : '<p class="note">No paycheck deposits found yet. Import checking and savings statements, plus pay slips, to see where pay lands.</p>'}
+    <h3 style="margin-top:14px">What happened to it in ${view.year}</h3>
+    <div class="wf">
+      ${bar('Came in', f.income, 'var(--ink)')}
+      ${bar('Spent', -f.spent, 'var(--claret)')}
+      ${bar('Given', -f.given, 'var(--gold)')}
+      ${f.saved.filter(x => Math.abs(x.amount) > 1).map(x => bar(`Saved: ${esc(x.name)}`, x.amount, x.amount >= 0 ? 'var(--teal)' : 'var(--claret)', `${tl[x.type] || x.type}${x.amount < 0 ? ', drawn down' : ''}`)).join('')}
+      ${Math.abs(f.checking) > 1 ? bar('Left in checking', f.checking, 'var(--slate)', f.checking >= 0 ? 'checking balance grew' : 'checking balance shrank') : ''}
+      ${Math.abs(f.cards) > 1 ? bar('Card balances', f.cards, f.cards < 0 ? 'var(--claret)' : 'var(--slate)', f.cards < 0 ? 'you charged more than you paid off' : 'paid down card balances') : ''}
+      ${Math.abs(f.loans) > 1 ? bar('Loans', f.loans, 'var(--slate)') : ''}
+    </div>
+    <p>${f.income ? `You saved <b>${Math.round(f.rate * 100)}%</b> of what came in by moving it into savings and investments${f.checking > 0 ? `, plus ${fmt(f.checking)} that built up in checking` : ''}.` : ''}</p>
+    ${Math.abs(f.unexplained) > Math.max(100, f.income * .02) ? `<p class="note">${fmt(Math.abs(f.unexplained))} doesn't balance. That usually means a statement month is missing, an account isn't imported, or a transaction needs a different category.</p>` : ''}
+  </div>`;
 }
 function paycheckCard(A) {
   const { rec, h } = A;
@@ -165,9 +194,19 @@ function txCard(A) {
       <label class="f">Category<select id="txCat"><option value="">All</option>${catOpts(view.filterCat)}</select></label>
       <label class="f">Account<select id="txAcct"><option value="">All</option>${A.h.accounts.map(a => `<option value="${a.id}"${a.id === view.filterAcct ? ' selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label>
     </div>
-    <p class="note">${list.length} rows, total ${fmt2(list.reduce((a, t) => a + t.amt, 0))}. Change a category to fix it; tick "always" to apply it to every row with that merchant.</p>
-    <div class="txlist" style="max-height:560px"><table><tbody>${shown.map(t => `<tr><td style="white-space:nowrap">${esc(t.d)}</td><td>${esc(t.desc)}<div class="note">${esc((acct[t.a] || {}).name || '')}</div></td><td class="num">${fmt2(t.amt)}</td>
-      <td><select data-txid="${esc(t.id)}" aria-label="Category">${catOpts(t._cat)}</select><label class="c" style="min-height:28px;font-size:12px"><input type="checkbox" data-always="${esc(t.id)}" style="width:16px;height:16px">always</label></td></tr>`).join('')}</tbody></table></div>
+    <p class="note">${list.length} rows, total ${fmt2(list.reduce((a, t) => a + t.amt, 0))}. Fix any date, description or amount by typing over it. Change a category, and tick "always" to apply it to every row with that merchant.</p>
+    <div class="txlist" style="max-height:560px"><table><tbody>${shown.map(t => `<tr>
+      <td><input data-txe="${esc(t.id)}" data-tf="d" value="${esc(t.d)}" aria-label="Date" style="width:8.2em;min-height:36px;border:1px solid var(--line);border-radius:6px;background:var(--bg);padding:2px 6px"></td>
+      <td><input data-txe="${esc(t.id)}" data-tf="desc" value="${esc(t.desc)}" aria-label="Description" style="width:100%;min-width:10em;min-height:36px;border:1px solid var(--line);border-radius:6px;background:var(--bg);padding:2px 6px"><div class="note">${esc((acct[t.a] || {}).name || '')}${t.edited ? ' · edited' : ''}</div></td>
+      <td class="num"><input data-txe="${esc(t.id)}" data-tf="amt" value="${t.amt.toFixed(2)}" inputmode="decimal" aria-label="Amount" style="width:7em;text-align:right;min-height:36px;border:1px solid var(--line);border-radius:6px;background:var(--bg);padding:2px 6px"></td>
+      <td><select data-txid="${esc(t.id)}" aria-label="Category">${catOpts(t._cat)}</select><label class="c" style="min-height:28px;font-size:12px"><input type="checkbox" data-always="${esc(t.id)}" style="width:16px;height:16px">always</label></td>
+      <td><button class="x" type="button" data-deltx="${esc(t.id)}" aria-label="Delete row">Delete</button></td></tr>`).join('')}</tbody></table></div>
+    <form id="addTx" style="display:flex;gap:8px;flex-wrap:wrap;align-items:end;margin-top:10px">
+      <label class="f">Date<input id="atD" placeholder="${view.year}-01-31"></label>
+      <label class="f" style="flex:1 1 160px">Description<input id="atDesc"></label>
+      <label class="f">Amount<input id="atAmt" inputmode="decimal" placeholder="-25.00 for spending"></label>
+      <label class="f">Account<select id="atAcct">${A.h.accounts.map(a => `<option value="${a.id}">${esc(a.name)}</option>`).join('')}</select></label>
+      <button class="btn" type="submit">Add a row</button></form>
     ${pages > 1 ? `<div style="display:flex;gap:8px;align-items:center;margin-top:8px"><button class="btn" type="button" id="txPrev"${view.page ? '' : ' disabled'}>Previous</button><span class="note">Page ${view.page + 1} of ${pages}</span><button class="btn" type="button" id="txNext"${view.page < pages - 1 ? '' : ' disabled'}>Next</button></div>` : ''}
     ${A.h.rules.length ? `<details style="margin-top:10px"><summary>Your category rules (${A.h.rules.length})</summary>${A.h.rules.map((r, i) => `<div>"${esc(r.match)}" → ${esc(H.LABEL[r.cat])} <button class="x" type="button" data-delrule="${i}">Remove</button></div>`).join('')}</details>` : ''}
   </div>`;
@@ -180,7 +219,7 @@ document.addEventListener('change', e => {
   if (t.id === 'hYear') { view.year = +t.value; view.page = 0; renderHistory(); }
   if (t.id === 'hImpAcct') view.importAcct = t.value;
   if (t.dataset.acct) { const a = D().accounts.find(x => x.id === t.dataset.acct); const f = t.dataset.af; a[f] = f === 'include' ? t.checked : t.value; rerender(); }
-  if (t.dataset.slip2) { const s = D().slips.find(x => x.id === t.dataset.slip2); const f = t.dataset.sf; s[f] = f === 'payDate' ? toISO(t.value) || t.value : f === 'person' ? t.value : +String(t.value).replace(/[$,]/g, '') || 0; rerender(); }
+  if (t.dataset.slip2) { const s = D().slips.find(x => x.id === t.dataset.slip2); const f = t.dataset.sf; s[f] = f === 'payDate' ? toISO(t.value) || t.value : f === 'person' ? t.value : +String(t.value).replace(/[$,]/g, '') || 0; s.edited = true; rerender(); }
   if (t.dataset.txid) {
     const h = D(); const tx = h.tx.find(x => x.id === t.dataset.txid); if (!tx) return;
     const always = document.querySelector(`[data-always="${CSS.escape(t.dataset.txid)}"]`);
@@ -191,6 +230,14 @@ document.addEventListener('change', e => {
       h.tx.forEach(x => { if (x.cat && x.desc.toLowerCase().includes(match)) delete x.cat; });
     } else tx.cat = t.value;
     rerender();
+  }
+  if (t.dataset.txe) {
+    const tx = D().tx.find(x => x.id === t.dataset.txe); if (!tx) return;
+    const f = t.dataset.tf;
+    if (f === 'amt') { const v = parseFloat(String(t.value).replace(/[$,\s]/g, '').replace(/^\((.*)\)$/, '-$1')); if (!Number.isFinite(v)) { t.style.borderColor = 'var(--claret)'; return; } tx.amt = Math.round(v * 100) / 100; }
+    else if (f === 'd') { const d = toISO(t.value); if (!d) { t.style.borderColor = 'var(--claret)'; return; } tx.d = d; }
+    else tx.desc = t.value.trim();
+    tx.edited = true; rerender(); return;
   }
   if (t.id === 'txCat') { view.filterCat = t.value; view.page = 0; renderHistory(); }
   if (t.id === 'txAcct') { view.filterAcct = t.value; view.page = 0; renderHistory(); }
@@ -204,6 +251,12 @@ document.addEventListener('input', e => {
   clearTimeout(qTimer); qTimer = setTimeout(() => { view.q = e.target.value; view.page = 0; renderHistory(); const el = $('#txQ'); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } }, 300);
 });
 document.addEventListener('submit', e => {
+  if (e.target.id === 'addTx') {
+    e.preventDefault();
+    const d = toISO($('#atD').value), amt = parseFloat(String($('#atAmt').value).replace(/[$,]/g, '')), desc = $('#atDesc').value.trim(), a = $('#atAcct').value;
+    if (!d || !Number.isFinite(amt) || !desc || !a) { $('#atAmt').style.borderColor = 'var(--claret)'; return; }
+    D().tx.push({ id: `${a}|${d}|${amt.toFixed(2)}|${desc.toLowerCase().slice(0, 40)}|m${uid()}`, a, d, desc, amt, bankCat: '', edited: true }); rerender(); return;
+  }
   if (e.target.id !== 'addAcct') return;
   e.preventDefault();
   const name = $('#naName').value.trim(); if (!name) return;
@@ -216,6 +269,7 @@ document.addEventListener('click', e => {
     if (!b.dataset.armed) { b.dataset.armed = '1'; b.textContent = 'Click again: removes its rows'; return; }
     const h = D(); h.accounts = h.accounts.filter(a => a.id !== b.dataset.delacct); h.tx = h.tx.filter(t => t.a !== b.dataset.delacct); rerender();
   }
+  if (b.dataset.deltx) { const h = D(); h.tx = h.tx.filter(x => x.id !== b.dataset.deltx); rerender(); return; }
   if (b.dataset.delslip) { const h = D(); h.slips = h.slips.filter(s => s.id !== b.dataset.delslip); rerender(); }
   if (b.dataset.delrule != null) { D().rules.splice(+b.dataset.delrule, 1); rerender(); }
   if (b.id === 'txPrev') { view.page--; renderHistory(); }
@@ -243,31 +297,46 @@ document.addEventListener('drop', e => {
 
 // ---------- imports ----------
 async function importFiles(files) {
-  const h = D(), a = h.accounts.find(x => x.id === ($('#hImpAcct') || {}).value) || h.accounts[0];
+  const h = D();
+  const choice = ($('#hImpAcct') || {}).value || '__auto';
   const st = () => $('#hStatus');
-  if (!a) return;
   const have = new Set(h.tx.map(t => t.id));
-  let added = 0, skipped = 0, flipped = false;
+  let added = 0, skipped = 0, flipped = false; const made = [];
+  const acctFor = (info, fallbackName, textHint) => {
+    if (choice !== '__auto') return h.accounts.find(a => a.id === choice);
+    const key = info ? info.key : ('file|' + fallbackName.toLowerCase());
+    let a = h.accounts.find(x => x.key === key);
+    if (!a) {
+      a = { id: uid(), key, name: info ? info.name : fallbackName.replace(/\.(csv|pdf)$/i, ''), type: H.guessType(info ? info.typeHint : textHint, info ? info.name : fallbackName), owner: 'Joint', include: true };
+      h.accounts.push(a); made.push(a.name);
+    }
+    return a;
+  };
   try {
     for (const f of files) {
       if (st()) st().textContent = `Reading ${f.name}…`;
       let rows;
-      if (/\.csv$/i.test(f.name) || f.type === 'text/csv') rows = E.normalizeTx(E.parseCSV(await f.text())).map(t => ({ d: toISO(t.date), desc: t.desc, amt: t.amount, bankCat: t.cat }));
+      if (/\.csv$/i.test(f.name) || f.type === 'text/csv') rows = E.normalizeTx(E.parseCSV(await f.text())).map(t => ({ d: toISO(t.date), desc: t.desc, amt: t.amount, bankCat: t.cat, acct: t.acct }));
       else rows = (await Readers.readStatementPdf(f, m => { if (st()) st().textContent = m; })).tx.map(t => ({ d: toISO(t.date), desc: t.desc, amt: t.amount, bankCat: '' }));
-      // A credit card export where purchases come in positive: flip so spending is negative
-      if (a.type === 'credit' && rows.length && rows.filter(r => r.amt > 0).length > rows.length * .6) { rows = rows.map(r => ({ ...r, amt: -r.amt })); flipped = true; }
-      const seen = {};
-      for (const r of rows) {
-        if (!r.d) continue;
-        const base = `${a.id}|${r.d}|${r.amt.toFixed(2)}|${r.desc.toLowerCase().slice(0, 40)}`;
-        seen[base] = (seen[base] || 0) + 1;
-        const id = base + '|' + seen[base];
-        if (have.has(id)) { skipped++; continue; }
-        have.add(id); h.tx.push({ id, a: a.id, d: r.d, desc: r.desc, amt: Math.round(r.amt * 100) / 100, bankCat: r.bankCat || '' }); added++;
+      // group by account so card-sign checks run per account
+      const groups = new Map();
+      for (const r of rows) { const a = acctFor(r.acct, f.name, ''); if (!a) continue; if (!groups.has(a)) groups.set(a, []); groups.get(a).push(r); }
+      for (const [a, list] of groups) {
+        let rs = list;
+        if (a.type === 'credit' && rs.length && rs.filter(r => r.amt > 0).length > rs.length * .6) { rs = rs.map(r => ({ ...r, amt: -r.amt })); flipped = true; }
+        const seen = {};
+        for (const r of rs) {
+          if (!r.d) continue;
+          const base = `${a.id}|${r.d}|${r.amt.toFixed(2)}|${r.desc.toLowerCase().slice(0, 40)}`;
+          seen[base] = (seen[base] || 0) + 1;
+          const id = base + '|' + seen[base];
+          if (have.has(id)) { skipped++; continue; }
+          have.add(id); h.tx.push({ id, a: a.id, d: r.d, desc: r.desc, amt: Math.round(r.amt * 100) / 100, bankCat: r.bankCat || '' }); added++;
+        }
       }
     }
     App.save(); renderHistory();
-    if (st()) st().textContent = `Added ${added} row(s) to ${a.name}${skipped ? `, skipped ${skipped} already imported` : ''}.${flipped ? ' Card purchases were listed as positive, so signs were flipped.' : ''}`;
+    if (st()) st().textContent = `Added ${added} row(s)${skipped ? `, skipped ${skipped} already imported` : ''}.${made.length ? ` Found ${made.length} new account(s): ${made.join(', ')}.` : ''}${flipped ? ' Card purchases were listed as positive, so signs were flipped.' : ''}`;
   } catch (err) { if (st()) st().textContent = 'Could not read that file: ' + (err.message || 'unknown error'); }
 }
 async function importSlips(files) {

@@ -220,6 +220,61 @@ function toPlanBuckets(budgets) {
   };
 }
 
-const api = { CATS, LABEL, KIND, SPEND, categorize, findTransfers, reconcile, summarize, suggestBudgets, recurring, insights, toPlanBuckets, normDesc };
+
+function guessType(hint, name) {
+  const t = (String(hint || '') + ' ' + String(name || '')).toLowerCase();
+  if (/credit|card|sapphire|freedom|amex|american express|discover|visa|mastercard|venture|quicksilver/.test(t)) return 'credit';
+  if (/401|403b|\bira\b|roth|retire|pension/.test(t)) return 'retirement';
+  if (/\bhsa\b|health savings/.test(t)) return 'hsa';
+  if (/broker|invest|individual|joint wros|vanguard|fidelity|schwab|robinhood|e\*?trade|529/.test(t)) return 'brokerage';
+  if (/loan|mortgage|auto|student/.test(t)) return 'loan';
+  if (/saving|money market|high yield|hysa|\bcd\b/.test(t)) return 'savings';
+  if (/checking|chk|debit|everyday|cash/.test(t)) return 'checking';
+  return 'checking';
+}
+
+const SAVE_TYPES = ['savings', 'brokerage', 'retirement', 'hsa'];
+const PAY_RE = /payroll|direct dep|dir dep|salary|paycheck|adp|gusto|paychex|rippling|workday/i;
+// Where pay lands, and what happened to the money: spent, given, saved (by account), left in checking, card balances
+function flows(tx, accounts, rec, year) {
+  const acct = Object.fromEntries(accounts.map(a => [a.id, a]));
+  const list = tx.filter(t => String(t.d).startsWith(String(year)) && acct[t.a]);
+  const payIds = new Set([...(rec ? rec.matchedIds : [])]);
+  const pay = {}; let payTotal = 0;
+  for (const t of list) {
+    if (t.amt <= 0) continue;
+    if (!(payIds.has(t.id) || t.cat === 'payroll' || PAY_RE.test(t.desc))) continue;
+    pay[t.a] = (pay[t.a] || 0) + t.amt; payTotal += t.amt;
+  }
+  const payTo = Object.entries(pay).map(([a, v]) => ({ id: a, name: acct[a].name, type: acct[a].type, amount: v, share: payTotal ? v / payTotal : 0 })).sort((x, y) => y.amount - x.amount);
+  let income = 0, spent = 0, given = 0, refunds = 0;
+  const savedTo = {}, net = {};
+  for (const t of list) {
+    net[t.a] = (net[t.a] || 0) + t.amt;
+    const k = t.cat;
+    if (k === 'transfer') continue;
+    if (k === 'payroll' || k === 'income') { income += t.amt; continue; }
+    if (k === 'refund') { refunds += t.amt; continue; }
+    if (k === 'savings') { if (t.amt < 0) { const key = 'out:' + (normDesc(t.desc) || 'investments'); savedTo[key] = (savedTo[key] || 0) - t.amt; } else income += t.amt; continue; }
+    if (k === 'giving' || k === 'parents') given -= t.amt; else spent -= t.amt;
+  }
+  spent -= refunds;
+  const saved = [];
+  for (const a of accounts) {
+    if (!SAVE_TYPES.includes(a.type) || net[a.id] == null) continue;
+    // interest and dividends inside a savings account are growth, not new saving: leave them in, label honestly
+    saved.push({ name: a.name, type: a.type, amount: net[a.id] });
+  }
+  for (const [k, v] of Object.entries(savedTo)) saved.push({ name: k.slice(4) + ' (account not imported)', type: 'external', amount: v });
+  const checking = accounts.filter(a => a.type === 'checking').reduce((s, a) => s + (net[a.id] || 0), 0);
+  const cards = accounts.filter(a => a.type === 'credit').reduce((s, a) => s + (net[a.id] || 0), 0);
+  const loans = accounts.filter(a => a.type === 'loan').reduce((s, a) => s + (net[a.id] || 0), 0);
+  const savedTotal = saved.reduce((s, x) => s + x.amount, 0);
+  const missingPay = rec ? rec.results.reduce((s, r) => s + (r.missing || 0), 0) : 0;
+  return { payTo, payTotal, missingPay, income, spent, given, saved: saved.sort((a, b) => b.amount - a.amount), savedTotal, checking, cards, loans,
+    rate: income ? savedTotal / income : 0, unexplained: income - spent - given - savedTotal - checking - cards - loans };
+}
+
+const api = { guessType, flows, SAVE_TYPES, CATS, LABEL, KIND, SPEND, categorize, findTransfers, reconcile, summarize, suggestBudgets, recurring, insights, toPlanBuckets, normDesc };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.History = api;
 })(typeof window !== 'undefined' ? window : this);

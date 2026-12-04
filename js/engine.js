@@ -339,13 +339,23 @@ function num(s) {
 function normalizeTx(rows) {
   if (!rows.length) return [];
   const head = rows[0].map(h => h.trim().toLowerCase());
-  const find = (...names) => head.findIndex(h => names.some(nm => h === nm || h.includes(nm)));
-  const di = find('date', 'posted', 'transaction date');
-  const desc = find('description', 'name', 'payee', 'merchant', 'memo');
-  const amt = head.findIndex(h => h === 'amount' || h.includes('amount'));
+  const ACCT_COL = /^(account|institution)/;
+  // exact header names first, then partial matches that aren't account/institution columns
+  const find = (...names) => {
+    for (const nm of names) { const i = head.indexOf(nm); if (i >= 0) return i; }
+    return head.findIndex(h => !ACCT_COL.test(h) && names.some(nm => h.includes(nm)));
+  };
+  const di = find('date', 'transaction date', 'posting date', 'posted date', 'posted');
+  const custom = head.indexOf('custom name');
+  const desc = find('name', 'description', 'payee', 'merchant', 'memo');
+  const amt = head.findIndex(h => h === 'amount' || (!ACCT_COL.test(h) && h.includes('amount')));
   const deb = find('debit', 'withdrawal');
   const cred = find('credit', 'deposit');
   const cat = find('category');
+  const aName = head.findIndex(h => h === 'account name' || h === 'account');
+  const aType = head.indexOf('account type');
+  const aInst = head.findIndex(h => h === 'institution name' || h === 'institution');
+  const aNum = head.findIndex(h => h === 'account number' || h === 'account mask' || h === 'mask');
   const isRocket = head.includes('custom name') || head.includes('ignored from') || (head.includes('name') && head.includes('category') && head.includes('amount'));
   let tx = rows.slice(1).map(r => {
     let amount;
@@ -354,7 +364,13 @@ function normalizeTx(rows) {
       const d = num(r[deb]), c = num(r[cred]);
       amount = (Number.isFinite(c) ? Math.abs(c) : 0) - (Number.isFinite(d) ? Math.abs(d) : 0);
     }
-    return { date: (r[di] || '').trim(), desc: (r[desc] || '').trim(), amount, cat: cat >= 0 ? (r[cat] || '').trim() : '' };
+    const t = { date: (r[di] || '').trim(), desc: ((custom >= 0 && (r[custom] || '').trim()) || r[desc] || '').trim(), amount, cat: cat >= 0 ? (r[cat] || '').trim() : '' };
+    if (aName >= 0 || aInst >= 0) {
+      const last4 = aNum >= 0 ? String(r[aNum] || '').replace(/\D/g, '').slice(-4) : '';
+      const nm = [(r[aInst] || '').trim(), (r[aName] || '').trim()].filter(Boolean).join(' ');
+      t.acct = { key: (nm + '|' + last4).toLowerCase(), name: nm + (last4 ? ' ···' + last4 : ''), typeHint: aType >= 0 ? (r[aType] || '').trim() : '' };
+    }
+    return t;
   }).filter(t => Number.isFinite(t.amount) && t.amount !== 0);
   // Rocket Money (and some cards) list spending as positive: flip if most rows are positive and look like spending
   const pos = tx.filter(t => t.amount > 0).length;

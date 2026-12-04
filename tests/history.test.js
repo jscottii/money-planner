@@ -60,3 +60,34 @@ test('summary excludes transfers and suggests budgets', () => {
   assert.ok(plan.fixed.food > 0);
   assert.ok(H.insights(s, rec).length >= 2);
 });
+
+test('account types are guessed from export columns', () => {
+  assert.strictEqual(H.guessType('Credit Card', 'Chase Sapphire'), 'credit');
+  assert.strictEqual(H.guessType('', 'Ally Online Savings'), 'savings');
+  assert.strictEqual(H.guessType('Investment', 'Fidelity Individual'), 'brokerage');
+  assert.strictEqual(H.guessType('', 'Total Checking'), 'checking');
+});
+
+test('flows: pay destinations and spent vs saved', () => {
+  const accounts = [{ id: 'c', name: 'Checking', type: 'checking' }, { id: 's', name: 'Savings', type: 'savings' }, { id: 'k', name: 'Card', type: 'credit' }];
+  const tx = [
+    { id: 1, a: 'c', d: '2026-01-15', amt: 3500, desc: 'ACME PAYROLL', cat: 'payroll' },
+    { id: 2, a: 's', d: '2026-01-15', amt: 500, desc: 'ACME PAYROLL', cat: 'payroll' },
+    { id: 3, a: 'k', d: '2026-01-10', amt: -800, desc: 'SAFEWAY', cat: 'groceries' },
+    { id: 4, a: 'c', d: '2026-01-25', amt: -800, desc: 'CARD AUTOPAY', cat: 'transfer' },
+    { id: 5, a: 'k', d: '2026-01-25', amt: 800, desc: 'PAYMENT THANK YOU', cat: 'transfer' },
+    { id: 6, a: 'c', d: '2026-01-20', amt: -400, desc: 'CHURCH', cat: 'giving' },
+    { id: 7, a: 'c', d: '2026-01-21', amt: -1000, desc: 'TO SAVINGS', cat: 'transfer' },
+    { id: 8, a: 's', d: '2026-01-21', amt: 1000, desc: 'FROM CHECKING', cat: 'transfer' },
+    { id: 9, a: 'c', d: '2026-01-22', amt: -300, desc: 'VANGUARD BUY', cat: 'savings' }
+  ];
+  const f = H.flows(tx, accounts, null, 2026);
+  assert.strictEqual(f.payTotal, 4000);
+  assert.strictEqual(f.payTo[0].name, 'Checking');
+  assert.ok(Math.abs(f.payTo[1].share - .125) < 1e-9);
+  assert.strictEqual(f.spent, 800);
+  assert.strictEqual(f.given, 400);
+  assert.strictEqual(f.savedTotal, 1800);
+  assert.strictEqual(f.checking, 1000);
+  assert.ok(Math.abs(f.unexplained) < .01);
+});
