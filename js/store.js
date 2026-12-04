@@ -35,13 +35,13 @@ const Store = {
   },
   async signOut() { if (channel) sb.removeChannel(channel); await sb.auth.signOut(); user = null; hid = null; },
   async joinHousehold() {
-    const a = await sb.rpc('accept_invites'); if (a.error) throw a.error;
+    const a = await sb.rpc('mp_accept_invites'); if (a.error) throw a.error;
     hid = a.data;
-    if (!hid) { const c = await sb.rpc('create_household', { p_name: 'Our household' }); if (c.error) throw c.error; hid = c.data; }
+    if (!hid) { const c = await sb.rpc('mp_create_household', { p_name: 'Our household' }); if (c.error) throw c.error; hid = c.data; }
   },
   async load() {
     if (Store.mode === 'cloud') {
-      const { data, error } = await sb.from('plans').select('data,updated_at').eq('household_id', hid).maybeSingle();
+      const { data, error } = await sb.from('mp_plans').select('data,updated_at').eq('household_id', hid).maybeSingle();
       if (error) throw error;
       return data ? data.data : null;
     }
@@ -50,7 +50,7 @@ const Store = {
   async save(obj) {
     if (Store.mode === 'cloud') {
       lastWrite = Date.now();
-      const { error } = await sb.from('plans').upsert({ household_id: hid, data: obj, updated_at: new Date().toISOString(), updated_by: user.id });
+      const { error } = await sb.from('mp_plans').upsert({ household_id: hid, data: obj, updated_at: new Date().toISOString(), updated_by: user.id });
       if (error) throw error;
       return 'Synced';
     }
@@ -60,18 +60,18 @@ const Store = {
   watch(onChange) {
     if (Store.mode !== 'cloud') return;
     channel = sb.channel('plan-' + hid)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'plans', filter: `household_id=eq.${hid}` }, p => {
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'mp_plans', filter: `household_id=eq.${hid}` }, p => {
         if (p.new && p.new.updated_by !== user.id && Date.now() - lastWrite > 1500) onChange(p.new.data);
       }).subscribe();
   },
   async members() {
     if (Store.mode !== 'cloud') return { members: [], invites: [] };
-    const m = await sb.from('household_members').select('email,role').eq('household_id', hid);
-    const i = await sb.from('household_invites').select('email').eq('household_id', hid);
+    const m = await sb.from('mp_members').select('email,role').eq('household_id', hid);
+    const i = await sb.from('mp_invites').select('email').eq('household_id', hid);
     return { members: m.data || [], invites: i.data || [] };
   },
   async invite(email) {
-    const { error } = await sb.from('household_invites').insert({ household_id: hid, email: email.trim().toLowerCase() });
+    const { error } = await sb.from('mp_invites').insert({ household_id: hid, email: email.trim().toLowerCase() });
     if (error && !/duplicate/i.test(error.message)) throw error;
   },
   localCopy() { try { const s = localStorage.getItem(LS); return s ? JSON.parse(s) : null; } catch (_) { return null; } }
