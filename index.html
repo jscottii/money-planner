@@ -29,6 +29,7 @@ h1{font-size:clamp(30px,4.4vw,48px)}h2{font-size:clamp(22px,2.6vw,30px)}h3{font-
 pre,.scroll{overflow-x:auto}code{overflow-wrap:anywhere}html{scroll-padding-top:72px}
 .num{font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}
 button,input,select{font:inherit;font-size:16px;color:inherit}
+[hidden]{display:none!important}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 @media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal}.stack td:empty{display:none}}
 </style>
@@ -226,7 +227,26 @@ ol.order li{margin:6px 0}
 <script src="js/history-engine.js"></script>
 <script src="js/history.js"></script>
 <script src="js/account.js"></script>
-<script>document.getElementById('appVersion').textContent = 'v' + ((window.APP_CONFIG || {}).version || '');</script>
+<div id="updateBar" hidden style="position:fixed;left:16px;right:16px;bottom:16px;z-index:30;max-width:520px;margin:0 auto;background:var(--ink);color:var(--bg);border-radius:12px;padding:12px 16px;display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap"><span id="updateMsg">A new version is ready.</span><button class="btn" type="button" id="updateBtn" style="background:var(--bg);color:var(--ink)">Reload</button></div>
+<script>
+{
+  const cur = (window.APP_CONFIG || {}).version || '';
+  document.getElementById('appVersion').textContent = 'v' + cur;
+  const check = async () => {
+    try {
+      const txt = await fetch('js/config.js?check=' + Date.now(), { cache: 'no-store' }).then(r => r.text());
+      const v = (txt.match(/version: '([\d.]+)'/) || [])[1];
+      if (v && v !== cur) { document.getElementById('updateMsg').textContent = `Version ${v} is ready (you have ${cur}).`; document.getElementById('updateBar').hidden = false; }
+    } catch (_) {}
+  };
+  document.getElementById('updateBtn').addEventListener('click', async () => {
+    try { const regs = await navigator.serviceWorker.getRegistrations(); await Promise.all(regs.filter(r => r.scope.includes('/money-planner/')).map(r => r.update())); } catch (_) {}
+    location.reload();
+  });
+  setTimeout(check, 3000);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') check(); });
+}
+</script>
 <script>if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});</script>
 </body>
 </html>
