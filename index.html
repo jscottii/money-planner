@@ -215,6 +215,8 @@ ol.order li{margin:6px 0}
 .auth .card{width:min(420px,100%)}
 .linkish{background:none;border:0;color:var(--teal);text-decoration:underline;cursor:pointer;min-height:44px;padding:0 4px}
 </style>
+<footer style="text-align:center;padding:18px 16px 28px;font-size:13px;color:var(--mute);border-top:1px solid var(--line)">Money Planner <span id="appVersion"></span></footer>
+
 <div class="auth" id="auth" hidden>
   <form class="card" id="authForm">
     <h2>Money Planner</h2>
@@ -240,6 +242,7 @@ ol.order li{margin:6px 0}
 <script src="js/history-engine.js"></script>
 <script src="js/history.js"></script>
 <script src="js/account.js"></script>
+<script>document.getElementById('appVersion').textContent = 'v' + ((window.APP_CONFIG || {}).version || '');</script>
 <script>if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});</script>
 </body>
 </html>
